@@ -206,6 +206,19 @@ function renderLocal(r: any): string {
   }).join('');
 }
 
+/** Merge-Knopf für eine PR-Zeile; Beschriftung je nach Zustand */
+function mergeButton(key: string, p: any): string {
+  const [label, confirmText] = p.mergeable === 'CONFLICTING'
+    ? ['Konflikte lösen & mergen', `PR #${p.number} hat Konflikte. Claude löst sie, danach wird bei grüner CI gemergt. Fortfahren?`]
+    : p.ci === 'failure'
+    ? ['Trotzdem mergen', `Die CI von PR #${p.number} ist rot. Trotzdem jetzt mergen?`]
+    : p.ci === 'pending' || p.mergeable !== 'MERGEABLE'
+    ? ['Mergen, sobald CI grün', '']
+    : ['Mergen', ''];
+  return `<button class="sm ${confirmText ? '' : 'pri'}" data-a="act" data-act="merge" data-key="${esc(key)}"
+    ${confirmText ? `data-confirm="${esc(confirmText)}"` : ''}>${esc(label)}</button>`;
+}
+
 function renderRepoDetail(r: any, s: Status): string {
   const busy = (key: string) => s.running?.key === key || s.queue.some((q) => q.key === key);
   const prs = r.prs.map((p: any) => {
@@ -214,8 +227,8 @@ function renderRepoDetail(r: any, s: Status): string {
       <a href="${esc(p.url)}" target="_blank">#${p.number} ${esc(p.title)}</a>
       <span class="mu">${p.attempts ? `${p.attempts} Claude-Versuch(e)` : ''} ${p.mergeable === 'CONFLICTING' ? '· Konflikt' : ''}</span>
       ${p.manual ? `<span class="badge failure">manuell</span><button class="sm" data-a="release" data-key="${esc(key)}">Automatik freigeben</button>` : ''}
-      ${busy(key) ? '<span class="badge pending">Claude arbeitet…</span>'
-        : `<button class="sm" data-a="fix-pr" data-repo="${esc(r.fullName)}" data-pr="${p.number}">Claude reparieren lassen</button>`}
+      ${busy(key) ? '<span class="badge pending">Claude arbeitet…</span>' : `${mergeButton(key, p)}
+        <button class="sm" data-a="fix-pr" data-repo="${esc(r.fullName)}" data-pr="${p.number}">Claude reparieren lassen</button>`}
     </div>`;
   }).join('') || '<div class="mu">Keine offenen Update-PRs.</div>';
 
@@ -547,6 +560,8 @@ export function mount(container: HTMLElement, pluginApi: PluginAPI): void {
   unsubCtx = api.onContextChange((ctx) => root?.classList.toggle('dark', ctx.theme === 'dark'));
   render();
   void refresh();
+  // beim Öffnen sofort prüfen, ob PRs inzwischen außerhalb gemergt/geschlossen wurden
+  void call('POST', '/sync').then((r) => { if (r?.removed) void refresh(); });
   timer = setInterval(refresh, 10_000);
 }
 

@@ -972,8 +972,18 @@ async function executeJob(job: Job): Promise<void> {
       .map((a) => `- [${a.ghsa}](${a.url}) (${a.severity}): ${a.summary}`).join('\n')}\n\n**Claude:**\n${result.summary}`;
     const pr = await gh(['pr', 'create', '-R', job.repo, '--head', branch, '--base', job.defaultBranch,
       '--title', `fix(security): ${pkg} auf gepatchte Version aktualisieren`, '--body', body]);
-    if (pr.code !== 0) throw new Error(`PR anlegen fehlgeschlagen: ${pr.stderr.trim().slice(0, 300)}`);
-    url = pr.stdout.trim().split('\n').pop() ?? '';
+    if (pr.code === 0) {
+      url = pr.stdout.trim().split('\n').pop() ?? '';
+    } else if (/already exists/i.test(pr.stderr)) {
+      // PR für diesen Branch gibt es schon – der Push hat ihn aktualisiert
+      const ex = await gh(['pr', 'list', '-R', job.repo, '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url']);
+      url = ex.stdout.trim();
+      if (job.pr === undefined && url) {
+        await gh(['pr', 'comment', url, '-R', job.repo, '--body', `🤖 **Dependency-Wächter / Claude Code** hat den Branch neu aufgebaut.\n\n${result.summary}`]);
+      }
+    } else {
+      throw new Error(`PR anlegen fehlgeschlagen: ${pr.stderr.trim().slice(0, 300)}`);
+    }
   }
   log('claude-ok', repoName, `Claude hat „${job.title}“ repariert`, url);
   if (config.notifyClaudeFixed) {
@@ -1362,6 +1372,48 @@ async function pullLocal(dir: string): Promise<{ ok: boolean; message?: string; 
   }
 }
 
+// ── Schneller PR-Abgleich zwischen den Scans ───────────────────────────
+
+let quickSyncing = false;
+let lastQuickSync = 0;
+const QUICK_SYNC_MS = 3 * 60_000;
+
+/** Entfernt PRs, die außerhalb (z. B. direkt auf GitHub) gemergt oder geschlossen wurden – ohne vollen Scan. */
+async function quickSync(): Promise<number> {
+  if (quickSyncing || scanning) return 0;
+  quickSyncing = true;
+  lastQuickSync = Date.now();
+  let removed = 0;
+  try {
+    for (const repo of repos.filter((r) => r.prs.length)) {
+      let open: Set<number>;
+      try {
+        const list = await ghJson<{ number: number }[]>(['pr', 'list', '-R', repo.fullName, '--state', 'open', '--limit', '200', '--json', 'number']);
+        open = new Set((list ?? []).map((p) => p.number));
+      } catch {
+        continue; // im Zweifel nichts entfernen
+      }
+      for (const pr of repo.prs.filter((p) => !open.has(p.number))) {
+        const key = `${repo.fullName}#${pr.number}`;
+        if (isQueued(key)) continue;
+        let st = '';
+        try { st = (await ghJson<any>(['pr', 'view', String(pr.number), '-R', repo.fullName, '--json', 'state']))?.state ?? ''; } catch { /* unklar */ }
+        if (st !== 'MERGED' && st !== 'CLOSED') continue; // nur bei eindeutigem Zustand entfernen
+        repo.prs = repo.prs.filter((p) => p.number !== pr.number);
+        delete state.track[key];
+        removed++;
+        log(st === 'MERGED' ? 'merge' : 'info', repo.name,
+          `PR #${pr.number} wurde außerhalb ${st === 'MERGED' ? 'gemergt' : 'geschlossen'}: ${pr.title}`, pr.url);
+        if (st === 'MERGED' && config.localCheck) void checkLocalClones(repo.fullName);
+      }
+    }
+    saveState();
+  } finally {
+    quickSyncing = false;
+  }
+  return removed;
+}
+
 // ── Tägliche Zusammenfassung ───────────────────────────────────────────
 
 function summaryText(): string {
@@ -1419,7 +1471,12 @@ function statusPayload() {
     repos,
     history: state.history.slice(0, 100),
     manual: Object.entries(state.track)
-      .filter(([, t]) => t.manualNotified)
+      .filter(([key, t]) => {
+        if (!t.manualNotified) return false;
+        if (resolveKey(key)) return true;
+        const repo = repos.find((r) => r.fullName === key.split(/[#:]/)[0]);
+        return !repo || !!repo.error; // Repo nicht (sauber) gescannt → lieber anzeigen
+      })
       .map(([key, t]) => {
         const target = resolveKey(key);
         return {
@@ -1550,6 +1607,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return send({ ok: true });
   }
 
+  if (req.method === 'POST' && p === '/sync') {
+    return send({ ok: true, removed: await quickSync() });
+  }
+
   if (req.method === 'POST' && p === '/local-check') {
     await checkLocalClones();
     return send({ ok: true });
@@ -1597,6 +1658,7 @@ server.listen(0, '127.0.0.1', () => {
 // Taktgeber: jede Minute prüfen, ob ein Scan oder der Tagesbericht fällig ist
 setInterval(() => {
   if (!scanning && Date.now() >= nextScanAt) void scanAll();
+  else if (lastScanAt && Date.now() - lastQuickSync >= QUICK_SYNC_MS) void quickSync();
   void maybeDailySummary();
 }, 30_000);
 setTimeout(() => void scanAll(), 3_000);

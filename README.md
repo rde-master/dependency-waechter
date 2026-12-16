@@ -14,10 +14,11 @@ Ein Tab in CloudCLI UI (claudecodeui), der alle GitHub-Repos eines Kontos auf Si
 | Merge-Konflikt | zuerst `@dependabot rebase`, sonst manuelle Prüfung, wobei Claude die Konflikte per Klick lösen kann |
 | Nach X Fehlversuchen / kein Fix verfügbar / keine CI | Label `manuelle-pruefung` und Kommentar am PR, Eintrag unter „Braucht deine Prüfung“, Pushover-Nachricht |
 | Täglich zur eingestellten Uhrzeit | Pushover-Zusammenfassung |
+| PR wurde außerhalb gemergt/geschlossen (z. B. direkt auf GitHub) | verschwindet innerhalb von 3 Minuten aus der Liste, beim Öffnen des Tabs sofort; die lokale Kopie wird neu geprüft |
 
 Beim **ersten Scan** wird nur bestandsaufgenommen, ohne zu mergen und ohne Claude zu starten. Die Automatik beginnt ab dem zweiten Scan, also nach dem ersten Intervall oder wenn du „Jetzt prüfen“ klickst.
 
-Im Dashboard siehst du Kacheln (Alerts nach Schweregrad, PR-Status, laufende Claude-Aufträge), die Liste „Braucht deine Prüfung“, eine Tabelle aller Repos mit aufklappbaren Details sowie den Verlauf. Pro PR oder Alert gibt es die Knöpfe „Claude reparieren lassen“ und „Automatik freigeben“. Repos, in denen Dependabot ausgeschaltet ist, lassen sich per Knopf aktivieren.
+Im Dashboard siehst du Kacheln (Alerts nach Schweregrad, PR-Status, laufende Claude-Aufträge), die Liste „Braucht deine Prüfung“, eine Tabelle aller Repos mit aufklappbaren Details sowie den Verlauf. Jeder PR in der Repo-Liste hat einen Knopf **Mergen**. Bei roter CI heißt er „Trotzdem mergen“ und fragt vorher nach. Bei Konflikten heißt er „Konflikte lösen & mergen“: Claude löst die Konflikte, danach wird bei grüner CI gemergt. Dazu kommen die Knöpfe „Claude reparieren lassen“ und „Automatik freigeben“. Repos, in denen Dependabot ausgeschaltet ist, lassen sich per Knopf aktivieren.
 
 ## Prüffälle: KI-Bewertung und Ausführen per Klick
 
