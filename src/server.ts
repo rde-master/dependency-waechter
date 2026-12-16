@@ -45,6 +45,25 @@ interface Config {
   notifyManual: boolean;
   notifyDailySummary: boolean;
   dailySummaryHour: number;
+  /** Lokale Klone der Repos auf dem Server finden und mit GitHub vergleichen */
+  localCheck: boolean;
+  /** Suchordner für lokale Klone, durch Komma getrennt (je 2 Ebenen tief) */
+  localRoots: string;
+}
+
+interface LocalClone {
+  path: string;
+  branch: string;
+  /** geänderte (versionierte) Dateien */
+  dirty: number;
+  /** Commits, die lokal fehlen bzw. nur lokal existieren – bezogen auf origin/<branch> */
+  behind: number;
+  ahead: number;
+  hasUpstream: boolean;
+  /** neue Commits auf dem Standard-Branch, wenn ein anderer Branch ausgecheckt ist */
+  defaultBehind: number;
+  checkedAt: string;
+  error?: string;
 }
 
 interface AlertInfo {
@@ -88,6 +107,7 @@ interface RepoInfo {
   securityFixesEnabled: boolean | null;
   alerts: AlertInfo[];
   prs: PrInfo[];
+  local?: LocalClone[];
   error?: string;
 }
 
@@ -183,6 +203,8 @@ const DEFAULT_CONFIG: Config = {
   notifyManual: true,
   notifyDailySummary: true,
   dailySummaryHour: 8,
+  localCheck: true,
+  localRoots: os.homedir(),
 };
 
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -474,9 +496,13 @@ async function scanAll(): Promise<void> {
       }
     }
     result.sort((a, b) => a.name.localeCompare(b.name));
+    // Stand der lokalen Klone bis zur nächsten Prüfung behalten
+    const prevLocal = new Map(repos.map((r) => [r.fullName, r.local]));
+    for (const r of result) r.local = prevLocal.get(r.fullName);
     repos = result;
     lastScanAt = new Date().toISOString();
     await processScan();
+    if (config.localCheck) await checkLocalClones();
   } catch (e) {
     lastScanError = (e as Error).message;
     log('error', '-', `Scan fehlgeschlagen: ${lastScanError}`);
@@ -544,6 +570,7 @@ async function tryMerge(repo: RepoInfo, pr: PrInfo): Promise<string | null> {
   if (r.code === 0) {
     log('merge', repo.name, `PR #${pr.number} gemergt: ${pr.title}`, pr.url);
     repo.prs = repo.prs.filter((p) => p.number !== pr.number);
+    if (config.localCheck) void checkLocalClones(repo.fullName);
     return null;
   }
   const err = (r.stderr || r.stdout).trim().slice(0, 200);
@@ -1237,6 +1264,104 @@ async function act(key: string, action: string): Promise<{ ok: boolean; message?
   return { ok: false, error: `Unbekannte Aktion: ${action}` };
 }
 
+// ── Lokale Klone auf dem Server ────────────────────────────────────────
+
+const localBusy = new Set<string>();
+
+/** Sucht Git-Repos in den Suchordnern (2 Ebenen) und ordnet sie GitHub-Repos zu (Schlüssel: owner/repo klein). */
+async function findLocalClones(): Promise<Map<string, string[]>> {
+  const skip = new Set([path.resolve(config.workDir), path.resolve(DATA_DIR)]);
+  const dirs: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (fs.existsSync(path.join(dir, '.git'))) { dirs.push(dir); return; }
+    if (depth === 0) return;
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith('.') || e.name === 'node_modules') continue;
+      const p = path.join(dir, e.name);
+      if (!skip.has(p)) walk(p, depth - 1);
+    }
+  };
+  for (const root of config.localRoots.split(',').map((x) => x.trim()).filter(Boolean)) walk(path.resolve(root), 2);
+  const map = new Map<string, string[]>();
+  for (const dir of dirs) {
+    const url = (await run('git', ['config', '--get', 'remote.origin.url'], { cwd: dir, timeoutMs: 10_000 })).stdout.trim();
+    const m = url.match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i);
+    if (!m) continue;
+    const key = `${m[1]}/${m[2]}`.toLowerCase();
+    map.set(key, [...(map.get(key) ?? []), dir]);
+  }
+  return map;
+}
+
+async function checkClone(dir: string, defaultBranch: string): Promise<LocalClone> {
+  const g = (args: string[], timeoutMs = 20_000) => run('git', args, { cwd: dir, timeoutMs });
+  const c: LocalClone = { path: dir, branch: '', dirty: 0, behind: 0, ahead: 0, hasUpstream: false, defaultBehind: 0, checkedAt: new Date().toISOString() };
+  const f = await g(['fetch', '-q', '--prune', 'origin'], 90_000);
+  if (f.code !== 0) c.error = `fetch fehlgeschlagen: ${f.stderr.trim().split('\n').pop()?.slice(0, 160)}`;
+  c.branch = (await g(['branch', '--show-current'])).stdout.trim();
+  c.dirty = (await g(['status', '--porcelain', '--untracked-files=no'])).stdout.split('\n').filter(Boolean).length;
+  if (c.branch) {
+    c.hasUpstream = (await g(['rev-parse', '-q', '--verify', `refs/remotes/origin/${c.branch}`])).code === 0;
+    if (c.hasUpstream) {
+      const [a, b] = (await g(['rev-list', '--left-right', '--count', `HEAD...origin/${c.branch}`])).stdout.trim().split(/\s+/).map(Number);
+      c.ahead = a || 0;
+      c.behind = b || 0;
+    }
+  }
+  if (c.branch !== defaultBranch) {
+    c.defaultBehind = Number((await g(['rev-list', '--count', `HEAD..origin/${defaultBranch}`])).stdout.trim()) || 0;
+  }
+  return c;
+}
+
+/** Prüft alle lokalen Klone (oder nur die eines Repos) und hängt das Ergebnis an die Repo-Liste. */
+async function checkLocalClones(onlyRepo?: string): Promise<void> {
+  try {
+    const found = await findLocalClones();
+    for (const repo of repos) {
+      if (onlyRepo && repo.fullName !== onlyRepo) continue;
+      const dirs = found.get(repo.fullName.toLowerCase()) ?? [];
+      const list: LocalClone[] = [];
+      for (const dir of dirs) {
+        if (localBusy.has(dir)) {
+          const prev = repo.local?.find((l) => l.path === dir);
+          if (prev) list.push(prev);
+          continue;
+        }
+        localBusy.add(dir);
+        try { list.push(await checkClone(dir, repo.defaultBranch)); } finally { localBusy.delete(dir); }
+      }
+      repo.local = list;
+    }
+  } catch (e) {
+    console.error(`[dependency-waechter] Lokale Prüfung fehlgeschlagen: ${(e as Error).message}`);
+  }
+}
+
+/** Fast-Forward eines lokalen Klons – nur ohne lokale Änderungen und ohne eigene Commits. */
+async function pullLocal(dir: string): Promise<{ ok: boolean; message?: string; error?: string }> {
+  const repo = repos.find((r) => r.local?.some((l) => l.path === dir));
+  if (!repo) return { ok: false, error: 'Unbekannter Ordner – bitte neu prüfen.' };
+  if (localBusy.has(dir)) return { ok: false, error: 'Der Ordner wird gerade geprüft – bitte gleich noch einmal.' };
+  localBusy.add(dir);
+  try {
+    const c = await checkClone(dir, repo.defaultBranch);
+    if (!c.branch) return { ok: false, error: 'Kein Branch ausgecheckt (detached HEAD).' };
+    if (c.dirty) return { ok: false, error: `${c.dirty} lokal geänderte Datei(en) – bitte zuerst committen oder verwerfen.` };
+    if (c.ahead) return { ok: false, error: `${c.ahead} lokale(r) Commit(s), die nicht auf GitHub sind – bitte selbst zusammenführen.` };
+    if (!c.behind) return { ok: true, message: 'Bereits aktuell.' };
+    const r = await run('git', ['merge', '--ff-only', `origin/${c.branch}`], { cwd: dir, timeoutMs: 60_000 });
+    if (r.code !== 0) return { ok: false, error: `Nachziehen fehlgeschlagen: ${(r.stderr || r.stdout).trim().slice(0, 200)}` };
+    log('info', repo.name, `Lokale Kopie ${dir} (${c.branch}) um ${c.behind} Commit(s) nachgezogen`);
+    return { ok: true, message: `${c.behind} Commit(s) nachgezogen.` };
+  } finally {
+    localBusy.delete(dir);
+    await checkLocalClones(repo.fullName);
+  }
+}
+
 // ── Tägliche Zusammenfassung ───────────────────────────────────────────
 
 function summaryText(): string {
@@ -1251,6 +1376,10 @@ function summaryText(): string {
     `Offene PRs: ${prs.length} (✅ ${prs.filter((p) => p.ci === 'success').length} · ❌ ${prs.filter((p) => p.ci === 'failure').length} · ⏳ ${prs.filter((p) => p.ci === 'pending').length})`,
     `Letzte 24 h: ${recent.filter((h) => h.type === 'merge').length} gemergt, ${recent.filter((h) => h.type === 'claude-ok').length} von Claude repariert, ${recent.filter((h) => h.type === 'claude-fail').length} Fehlversuche`,
     manual.length ? `Braucht dich:\n${manual.slice(0, 8).join('\n')}` : 'Nichts Manuelles offen 👍',
+    ...(() => {
+      const behind = repos.flatMap((r) => (r.local ?? []).filter((l) => l.behind > 0).map((l) => `• ${l.path} (${l.behind} hinter)`));
+      return behind.length ? [`Lokale Kopien veraltet:\n${behind.slice(0, 8).join('\n')}`] : [];
+    })(),
   ].join('\n');
 }
 
@@ -1320,8 +1449,8 @@ function readBody(req: http.IncomingMessage): Promise<any> {
 
 const NUM_KEYS: (keyof Config)[] = ['scanIntervalMin', 'alertGraceHours', 'maxAttempts', 'maxTurns', 'claudeTimeoutMin', 'dailySummaryHour'];
 const BOOL_KEYS: (keyof Config)[] = ['includeForks', 'autoMergeDependabot', 'autoMergeClaude', 'autoFixPRs', 'autoFixAlerts',
-  'notifyNewAlert', 'notifyClaudeFixed', 'notifyManual', 'notifyDailySummary'];
-const STR_KEYS: (keyof Config)[] = ['owner', 'claudeModel', 'claudeBin', 'ghBin', 'workDir'];
+  'notifyNewAlert', 'notifyClaudeFixed', 'notifyManual', 'notifyDailySummary', 'localCheck'];
+const STR_KEYS: (keyof Config)[] = ['owner', 'claudeModel', 'claudeBin', 'ghBin', 'workDir', 'localRoots'];
 
 function applyConfig(body: any): void {
   const c: any = { ...config };
@@ -1419,6 +1548,16 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     queue.length = 0;
     assessQueue.length = 0;
     return send({ ok: true });
+  }
+
+  if (req.method === 'POST' && p === '/local-check') {
+    await checkLocalClones();
+    return send({ ok: true });
+  }
+
+  if (req.method === 'POST' && p === '/local-pull') {
+    const body = await readBody(req);
+    return send(await pullLocal(String(body.path ?? '')));
   }
 
   if (req.method === 'POST' && p === '/assess') {

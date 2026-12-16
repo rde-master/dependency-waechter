@@ -162,6 +162,50 @@ function prBadges(prs: any[]): string {
     .filter(([c]) => n(c)).map(([c, i]) => `<span class="badge ${c}">${n(c)} ${i}</span>`).join('');
 }
 
+interface LocalClone {
+  path: string; branch: string; dirty: number; behind: number; ahead: number;
+  hasUpstream: boolean; defaultBehind: number; checkedAt: string; error?: string;
+}
+
+/** Zustand eines lokalen Klons: [CSS-Klasse, Kurztext, Langtext] */
+function localState(l: LocalClone, defaultBranch: string): [string, string, string] {
+  if (l.error) return ['failure', '⚠', l.error];
+  if (!l.branch) return ['pending', 'detached', 'Kein Branch ausgecheckt (detached HEAD)'];
+  const parts: string[] = [];
+  if (l.behind) parts.push(`${l.behind} Commit(s) hinter GitHub`);
+  if (l.ahead) parts.push(`${l.ahead} lokale(r) Commit(s) nicht auf GitHub`);
+  if (l.dirty) parts.push(`${l.dirty} geänderte Datei(en)`);
+  if (!l.hasUpstream) parts.push(`Branch „${l.branch}“ gibt es auf GitHub nicht`);
+  if (l.branch !== defaultBranch && l.defaultBehind) parts.push(`${defaultBranch} hat ${l.defaultBehind} neue(n) Commit(s)`);
+  if (l.behind && l.ahead) return ['failure', `↕ ${l.ahead}/${l.behind}`, parts.join(' · ')];
+  if (l.behind) return ['pending', `↓ ${l.behind}`, parts.join(' · ')];
+  if (l.ahead || l.dirty) return ['none', l.ahead ? `↑ ${l.ahead}` : '✎', parts.join(' · ')];
+  if (l.branch !== defaultBranch) return ['none', `⎇ ${l.branch}`, parts.join(' · ') || `auf ${l.branch}, aktuell`];
+  return ['success', '✓', 'aktuell'];
+}
+
+function localBadges(r: any): string {
+  const list: LocalClone[] = r.local ?? [];
+  if (!list.length) return '<span class="mu">–</span>';
+  return list.map((l) => {
+    const [cls, short, long] = localState(l, r.defaultBranch);
+    return `<span class="badge ${cls}" title="${esc(`${l.path} (${l.branch || '?'}): ${long}`)}">${esc(short)}</span>`;
+  }).join('');
+}
+
+function renderLocal(r: any): string {
+  const list: LocalClone[] = r.local ?? [];
+  if (!last?.config.localCheck) return '';
+  if (!list.length) return '<b>Lokale Kopien</b><div class="mu">Keine lokale Kopie in den Suchordnern gefunden.</div>';
+  return '<b>Lokale Kopien</b>' + list.map((l) => {
+    const [cls, short, long] = localState(l, r.defaultBranch);
+    const canPull = !l.error && l.branch && l.behind > 0 && !l.ahead && !l.dirty;
+    return `<div class="item"><span class="badge ${cls}">${esc(short)}</span><code>${esc(l.path)}</code>
+      <span class="mu">${esc(l.branch || '–')} · ${esc(long)} · geprüft ${rel(l.checkedAt)}</span>
+      ${canPull ? `<button class="sm" data-a="local-pull" data-path="${esc(l.path)}">Nachziehen (fast-forward)</button>` : ''}</div>`;
+  }).join('');
+}
+
 function renderRepoDetail(r: any, s: Status): string {
   const busy = (key: string) => s.running?.key === key || s.queue.some((q) => q.key === key);
   const prs = r.prs.map((p: any) => {
@@ -191,9 +235,9 @@ function renderRepoDetail(r: any, s: Status): string {
     ? `<div class="item"><span class="badge failure">Dependabot ${r.alertsEnabled === false ? 'Alerts aus' : 'Security-Updates aus'}</span>
        <button class="sm" data-a="enable" data-repo="${esc(r.fullName)}">Aktivieren</button></div>` : '';
 
-  return `<tr class="detail"><td colspan="5"><div class="sub">
+  return `<tr class="detail"><td colspan="${s.config.localCheck ? 6 : 5}"><div class="sub">
     ${r.error ? `<div class="item failure">${esc(r.error)}</div>` : ''}${settingsWarn}
-    <b>Pull Requests</b>${prs}<b>Sicherheits-Alerts</b>${alerts}</div></td></tr>`;
+    <b>Pull Requests</b>${prs}<b>Sicherheits-Alerts</b>${alerts}${renderLocal(r)}</div></td></tr>`;
 }
 
 /** Mögliche Aktionen eines Prüffalls: [Aktion, Beschriftung] */
@@ -264,8 +308,11 @@ function renderMain(s: Status): string {
   if (s.lastScanError) warns.push(`Letzter Scan fehlgeschlagen: ${esc(s.lastScanError)}`);
   if (!s.config.pushoverConfigured) warns.push('Pushover ist noch nicht eingerichtet – in den Einstellungen User-Key und App-Token eintragen.');
 
+  const localOn = !!s.config.localCheck;
+  const localStale = localOn ? repos.flatMap((r) => (r.local ?? []).filter((l: LocalClone) => l.behind > 0 || l.error)) : [];
   const visible = onlyProblems
-    ? repos.filter((r) => r.alerts.length || r.prs.some((p: any) => p.ci !== 'success') || r.error || r.alertsEnabled === false || r.securityFixesEnabled === false)
+    ? repos.filter((r) => r.alerts.length || r.prs.some((p: any) => p.ci !== 'success') || r.error || r.alertsEnabled === false || r.securityFixesEnabled === false
+      || (localOn && (r.local ?? []).some((l: LocalClone) => l.behind > 0 || l.error)))
     : repos;
 
   const rows = visible.map((r) => {
@@ -275,7 +322,7 @@ function renderMain(s: Status): string {
       ? '<span class="badge failure">aus</span>' : r.alertsEnabled ? '<span class="badge success">aktiv</span>' : '<span class="mu">?</span>';
     return `<tr class="repo" data-a="toggle" data-repo="${esc(r.fullName)}">
       <td>${open ? '▾' : '▸'} <b>${esc(r.name)}</b> ${r.private ? '<span class="mu">🔒</span>' : ''} ${r.error ? '<span class="failure">⚠</span>' : ''}</td>
-      <td>${dep}</td><td>${sevBadges(r.alerts)}</td><td>${prBadges(r.prs)}</td>
+      <td>${dep}</td><td>${sevBadges(r.alerts)}</td><td>${prBadges(r.prs)}</td>${localOn ? `<td>${localBadges(r)}</td>` : ''}
       <td class="mu">${lastEv ? `${TYPE_ICON[lastEv.type] ?? ''} ${esc(lastEv.text.slice(0, 70))} · ${rel(lastEv.time)}` : '–'}</td></tr>
       ${open ? renderRepoDetail(r, s) : ''}`;
   }).join('');
@@ -314,6 +361,7 @@ function renderMain(s: Status): string {
       <div class="tile"><b class="failure">${prs.filter((p) => p.ci === 'failure').length}</b><span>PRs rot</span></div>
       <div class="tile"><b class="pending">${prs.filter((p) => p.ci === 'pending').length + (s.running ? 1 : 0) + s.queue.length + (s.assessRunning ? 1 : 0) + s.assessQueue.length}</b><span>In Arbeit</span></div>
       <div class="tile"><b>${s.manual.length}</b><span>Braucht dich</span></div>
+      ${localOn ? `<div class="tile"><b class="${localStale.length ? 'pending' : 'success'}">${localStale.length}</b><span>Lokal veraltet</span></div>` : ''}
     </div>
     ${work}
     ${manual ? `<div class="row head"><h2>Braucht deine Prüfung</h2>
@@ -321,11 +369,12 @@ function renderMain(s: Status): string {
     <div class="row head"><h2>Repositories</h2>
       <div class="row filter">
         ${disabled.length ? `<button class="sm" data-a="enable-all">Dependabot in ${disabled.length} Repo(s) aktivieren</button>` : ''}
+        ${localOn ? '<button class="sm" data-a="local-check">Lokale Kopien prüfen</button>' : ''}
         <button class="sm ${!onlyProblems ? 'on' : ''}" data-a="filter" data-v="all">Alle</button>
         <button class="sm ${onlyProblems ? 'on' : ''}" data-a="filter" data-v="problems">Nur mit Handlungsbedarf</button>
       </div></div>
-    <table><thead><tr><th>Repo</th><th>Dependabot</th><th>Alerts</th><th>Update-PRs</th><th>Letztes Ereignis</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="5" class="mu">${s.lastScanAt ? 'Keine Repos.' : 'Noch kein Scan abgeschlossen…'}</td></tr>`}</tbody></table>
+    <table><thead><tr><th>Repo</th><th>Dependabot</th><th>Alerts</th><th>Update-PRs</th>${localOn ? '<th title="Lokale Kopien auf dem Server im Vergleich zu GitHub">Lokal</th>' : ''}<th>Letztes Ereignis</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="${localOn ? 6 : 5}" class="mu">${s.lastScanAt ? 'Keine Repos.' : 'Noch kein Scan abgeschlossen…'}</td></tr>`}</tbody></table>
     <h2>Verlauf</h2><div class="hist">${hist}</div>`;
 }
 
@@ -345,6 +394,8 @@ function renderSettings(c: any): string {
     ${num('alertGraceHours', 'Alerts: Dependabot Vorlauf (Std)')}${num('maxAttempts', 'Max. Versuche pro PR/Alert')}
     ${num('maxTurns', 'Max. Turns pro Lauf', 5)}${num('claudeTimeoutMin', 'Timeout pro Lauf (Min)', 5)}
     ${txt('claudeModel', 'Modell', 'Standard')}${txt('claudeBin', 'Pfad zu claude')}${txt('ghBin', 'Pfad zu gh')}${txt('workDir', 'Arbeitsordner')}
+    <h3>Lokale Kopien auf dem Server</h3>
+    ${chk('localCheck', 'Mit GitHub vergleichen und anzeigen')}${txt('localRoots', 'Suchordner (Komma-getrennt)', '/root')}
     <h3>Pushover</h3>
     ${pw('pushoverUser', 'User-Key')}${pw('pushoverToken', 'App-Token')}
     ${chk('notifyNewAlert', 'Neuer kritischer/hoher Alert')}${chk('notifyClaudeFixed', 'Claude hat repariert')}
@@ -461,6 +512,19 @@ async function onClick(ev: Event) {
       el.setAttribute('disabled', '');
       const r = await call('POST', '/act', { key: d.key, action: d.act });
       if (r?.ok) flash(r.message ?? 'Erledigt');
+      await refresh();
+      break;
+    }
+    case 'local-check':
+      el.setAttribute('disabled', '');
+      flash('Lokale Kopien werden geprüft…');
+      if ((await call('POST', '/local-check'))?.ok) flash('Lokale Kopien geprüft');
+      await refresh();
+      break;
+    case 'local-pull': {
+      el.setAttribute('disabled', '');
+      const r = await call('POST', '/local-pull', { path: d.path });
+      if (r?.ok) flash(r.message ?? 'Nachgezogen');
       await refresh();
       break;
     }

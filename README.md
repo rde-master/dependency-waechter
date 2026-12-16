@@ -32,6 +32,20 @@ Unter „Braucht deine Prüfung“ hat jeder Fall den Knopf **🔍 KI bewerten**
 
 Zu jeder Bewertung gibt es die Einschätzung des Risikos, eine Kurzfassung und unter **Details** die Begründung und den Plan. Aktionen, die nicht der Empfehlung entsprechen, fragen vorher nach. Ändert sich ein PR nach der Bewertung, wird sie als „veraltet“ markiert. Bewertungen laufen in einer eigenen Warteschlange und einer eigenen Arbeitskopie (`work/_bewertung/`) und warten nicht auf laufende Reparaturen. Scheitert ein ausgelöster Auftrag, landet der Fall wieder unter „Braucht deine Prüfung“.
 
+## Lokale Kopien auf dem Server
+
+Merges auf GitHub aktualisieren deine lokalen Klone nicht. Deshalb sucht der Wächter bei jedem Scan in den Suchordnern (Standard: Home-Verzeichnis, 2 Ebenen tief, ohne versteckte Ordner) nach Klonen deiner Repos. Er führt dort `git fetch` aus und zeigt in der Spalte **Lokal** den Stand an:
+
+| Anzeige | Bedeutung |
+|---|---|
+| ✓ | aktuell |
+| ↓ 2 | 2 Commits hinter GitHub |
+| ↑ 1 / ✎ | lokale Commits, die nicht auf GitHub sind, oder geänderte Dateien |
+| ↕ 2/1 | auseinandergelaufen: lokale Commits und neue Commits auf GitHub |
+| ⎇ dev | anderer Branch ausgecheckt; die Details zeigen, ob der Standard-Branch neue Commits hat |
+
+Nach jedem Merge durch den Wächter wird die lokale Kopie des Repos sofort neu geprüft. Die Kachel **Lokal veraltet** zählt Kopien, die hinter GitHub liegen, und der Tagesbericht listet sie auf. In den Repo-Details gibt es den Knopf **Nachziehen (fast-forward)**. Er erscheint nur, wenn das gefahrlos geht: Die Kopie liegt zurück, es gibt keine lokalen Commits und keine geänderten Dateien. Automatisch zieht der Wächter nichts nach. Einschalten, ausschalten und die Suchordner einstellen kannst du unter *Einstellungen → Lokale Kopien auf dem Server*.
+
 ## Voraussetzungen auf dem Server
 
 Alles gilt für den Benutzer, unter dem CloudCLI läuft:
