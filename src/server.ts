@@ -58,6 +58,8 @@ interface AlertInfo {
   patched: string | null;
   url: string;
   createdAt: string;
+  scope: string;
+  vulnerableRange: string;
 }
 
 interface PrInfo {
@@ -98,11 +100,31 @@ interface Job {
   pr?: PrInfo;
   alerts?: AlertInfo[];
   forced?: boolean;
+  /** Plan aus der KI-Bewertung, wird Claude als Hinweis mitgegeben */
+  hint?: string;
 }
+
+type Verdict = 'MERGEN' | 'LOESEN' | 'VERWERFEN' | 'MANUELL';
+const DISMISS_REASONS = ['tolerable_risk', 'not_used', 'inaccurate', 'no_bandwidth'] as const;
+
+interface Assessment {
+  at: string;
+  verdict?: Verdict;
+  risk?: 'niedrig' | 'mittel' | 'hoch';
+  summary?: string;
+  reasoning?: string;
+  plan?: string;
+  dismissReason?: (typeof DISMISS_REASONS)[number];
+  /** PR-Stand, auf dem die Bewertung beruht */
+  sha?: string;
+  error?: string;
+}
+
+interface AssessJob { key: string; repo: string; title: string }
 
 interface HistoryEntry {
   time: string;
-  type: 'merge' | 'claude-ok' | 'claude-fail' | 'manual' | 'alert' | 'info' | 'error';
+  type: 'merge' | 'claude-ok' | 'claude-fail' | 'manual' | 'alert' | 'assess' | 'info' | 'error';
   repo: string;
   text: string;
   url?: string;
@@ -116,6 +138,9 @@ interface TrackEntry {
   manualUrl?: string;
   manualRepo?: string;
   lastResult?: string;
+  assessment?: Assessment;
+  /** Vom Benutzer freigegeben: mergen, sobald CI grün ist (oder keine CI existiert) */
+  approvedMerge?: boolean;
 }
 
 interface State {
@@ -197,6 +222,8 @@ let nextScanAt = Date.now() + 5_000;
 let scanning = false;
 const queue: Job[] = [];
 let runningJob: (Job & { startedAt: string }) | null = null;
+const assessQueue: AssessJob[] = [];
+let runningAssess: (AssessJob & { startedAt: string }) | null = null;
 let tools = { gh: false, ghUser: '', claude: false, claudeVersion: '', git: false, checkedAt: '' };
 
 // ── Hilfsfunktionen ────────────────────────────────────────────────────
@@ -378,6 +405,8 @@ async function scanRepo(r: any): Promise<RepoInfo> {
         patched: a.security_vulnerability?.first_patched_version?.identifier ?? null,
         url: a.html_url,
         createdAt: a.created_at,
+        scope: a.dependency?.scope ?? 'unbekannt',
+        vulnerableRange: a.security_vulnerability?.vulnerable_version_range ?? '',
       }));
       info.alerts.sort((a, b) => sevRank(b.severity) - sevRank(a.severity));
     } catch (e) {
@@ -485,6 +514,9 @@ async function markManual(repo: RepoInfo, key: string, text: string, url: string
   t.manualRepo = repo.fullName;
   if (!t.manualNotified) {
     t.manualNotified = true;
+    // neuer Prüffall: alte Bewertung und Merge-Freigabe gelten nicht mehr
+    delete t.assessment;
+    t.approvedMerge = false;
     log('manual', repo.name, text, url);
     if (config.notifyManual && state.initialized) {
       await pushover(`⚠️ Manuelle Prüfung: ${repo.name}`, text, { url });
@@ -493,15 +525,30 @@ async function markManual(repo: RepoInfo, key: string, text: string, url: string
   saveState();
 }
 
-async function tryMerge(repo: RepoInfo, pr: PrInfo): Promise<void> {
+/** Hebt die manuelle Sperre auf (Label, Eintrag in „Braucht deine Prüfung“). Bewertung bleibt erhalten. */
+async function clearManual(repo: RepoInfo, key: string, pr?: PrInfo): Promise<void> {
+  const t = (state.track[key] ??= { attempts: 0 });
+  t.manualNotified = false;
+  if (pr?.manual) {
+    await gh(['pr', 'edit', String(pr.number), '-R', repo.fullName, '--remove-label', MANUAL_LABEL]);
+    pr.labels = pr.labels.filter((l) => l !== MANUAL_LABEL);
+    pr.manual = false;
+  }
+  saveState();
+}
+
+/** Mergt den PR; gibt bei Fehler die Meldung zurück, sonst null. */
+async function tryMerge(repo: RepoInfo, pr: PrInfo): Promise<string | null> {
   const r = await gh(['pr', 'merge', String(pr.number), '-R', repo.fullName, `--${config.mergeMethod}`,
     '--match-head-commit', pr.headSha, '--delete-branch']);
   if (r.code === 0) {
     log('merge', repo.name, `PR #${pr.number} gemergt: ${pr.title}`, pr.url);
     repo.prs = repo.prs.filter((p) => p.number !== pr.number);
-  } else {
-    log('error', repo.name, `Merge von PR #${pr.number} fehlgeschlagen: ${(r.stderr || r.stdout).trim().slice(0, 200)}`, pr.url);
+    return null;
   }
+  const err = (r.stderr || r.stdout).trim().slice(0, 200);
+  log('error', repo.name, `Merge von PR #${pr.number} fehlgeschlagen: ${err}`, pr.url);
+  return err || 'Merge fehlgeschlagen';
 }
 
 async function processScan(): Promise<void> {
@@ -526,6 +573,14 @@ async function processScan(): Promise<void> {
       activeKeys.add(key);
       const t = (state.track[key] ??= { attempts: 0 });
       if (pr.manual || isQueued(key)) continue;
+
+      // Vom Benutzer freigegeben (KI-Bewertung): mergen, sobald CI grün ist oder es keine CI gibt
+      if (t.approvedMerge && pr.mergeable === 'MERGEABLE' && (pr.ci === 'success' || pr.ci === 'none')) {
+        if (!(await tryMerge(repo, pr))) continue;
+        t.approvedMerge = false;
+        await markManual(repo, key, `PR #${pr.number}: Freigegebener Merge ist fehlgeschlagen – ${pr.title}`, pr.url, pr);
+        continue;
+      }
 
       if (pr.mergeable === 'CONFLICTING') {
         if (pr.kind === 'dependabot' && t.attempts === 0 && !t.lastResult) {
@@ -615,9 +670,9 @@ async function processScan(): Promise<void> {
 
 // ── Claude-Jobs ────────────────────────────────────────────────────────
 
-async function prepareWorktree(repo: string, defaultBranch: string): Promise<string> {
-  fs.mkdirSync(config.workDir, { recursive: true });
-  const dir = path.join(config.workDir, repo.replace('/', '__'));
+async function prepareWorktree(repo: string, defaultBranch: string, baseDir = config.workDir): Promise<string> {
+  fs.mkdirSync(baseDir, { recursive: true });
+  const dir = path.join(baseDir, repo.replace('/', '__'));
   if (!fs.existsSync(path.join(dir, '.git'))) {
     const r = await run(config.ghBin, ['repo', 'clone', repo, dir], { timeoutMs: 600_000 });
     if (r.code !== 0) throw new Error(`Klonen fehlgeschlagen: ${r.stderr.trim().slice(0, 300)}`);
@@ -651,6 +706,25 @@ async function failedLog(repo: string, pr: PrInfo): Promise<string> {
   return out.trim().slice(-12_000);
 }
 
+type PrMode = 'ci' | 'conflict' | 'verify';
+
+function prMode(pr: PrInfo): PrMode {
+  if (pr.mergeable === 'CONFLICTING') return 'conflict';
+  if (pr.ci === 'failure') return 'ci';
+  return 'verify';
+}
+
+async function gitIdentity(dir: string): Promise<string[]> {
+  const email = await git(['config', 'user.email'], dir);
+  return email.stdout.trim() ? [] : ['-c', 'user.name=Dependency-Wächter', '-c', 'user.email=dependency-waechter@localhost'];
+}
+
+function hintBlock(hint?: string): string {
+  return hint?.trim()
+    ? `\nHinweise aus der vorherigen KI-Bewertung (vom Benutzer freigegeben, bitte umsetzen):\n${hint.trim()}\n`
+    : '';
+}
+
 const RULES = `
 Regeln:
 - Lies zuerst CLAUDE.md und README (falls vorhanden), um Build- und Testbefehle zu kennen.
@@ -662,10 +736,24 @@ Regeln:
 - Beende deine Antwort mit einer kurzen deutschen Zusammenfassung (max. 5 Zeilen) und als allerletzte Zeile genau
   "ERGEBNIS: ERFOLG" (Build und Tests laufen) oder "ERGEBNIS: FEHLGESCHLAGEN".`;
 
-function buildPrompt(job: Job, logText: string): string {
+function buildPrompt(job: Job, logText: string, conflicts: string[] = []): string {
   if (job.kind === 'pr' && job.pr) {
-    return `Du arbeitest im Repository ${job.repo} auf dem Branch "${job.pr.branch}".
-Dieser Branch gehört zu einem automatischen Abhängigkeits-Update (PR #${job.pr.number}: "${job.pr.title}").
+    const head = `Du arbeitest im Repository ${job.repo} auf dem Branch "${job.pr.branch}".
+Dieser Branch gehört zu einem automatischen Abhängigkeits-Update (PR #${job.pr.number}: "${job.pr.title}").`;
+    const mode = prMode(job.pr);
+    if (mode === 'conflict') {
+      return `${head}
+Der PR hat Merge-Konflikte mit "${job.defaultBranch}". Das Skript hat "origin/${job.defaultBranch}" bereits in den Branch gemergt;
+der Merge ist noch nicht abgeschlossen. Dateien mit Konflikten:
+${conflicts.map((f) => `- ${f}`).join('\n') || '- (keine – Merge lief ohne Konflikte durch)'}
+
+Aufgabe: Löse alle Konflikte so, dass sowohl die Änderungen aus "${job.defaultBranch}" als auch das Abhängigkeits-Update erhalten bleiben.
+Bei Lockfiles: nimm die Version aus "${job.defaultBranch}" als Basis und löse das Lockfile mit dem Paketmanager neu auf
+(statt Konfliktmarker von Hand zusammenzuführen). Entferne alle Konfliktmarker. Führe KEIN git merge --abort, git reset oder git rebase aus.
+${hintBlock(job.hint)}${RULES}`;
+    }
+    if (mode === 'ci') {
+      return `${head}
 Die CI ist fehlgeschlagen. Fehlgeschlagene Checks: ${job.pr.failedChecks.map((c) => c.name).join(', ') || 'unbekannt'}.
 
 Auszug aus dem CI-Log:
@@ -675,57 +763,76 @@ ${logText || '(kein Log verfügbar – führe Build und Tests selbst aus, um den
 
 Aufgabe: Passe den Code so an, dass Build und Tests mit der aktualisierten Abhängigkeit wieder erfolgreich laufen.
 Falls der Fehler nichts mit dem Update zu tun hat (z. B. instabiler Test, Infrastruktur), ändere nichts und erkläre das.
-${RULES}`;
+${hintBlock(job.hint)}${RULES}`;
+    }
+    return `${head}
+Für diesen PR gibt es kein Ergebnis einer fehlgeschlagenen CI (${job.pr.ci === 'none' ? 'das Repo hat keine CI-Checks' : `CI-Status: ${job.pr.ci}`}).
+
+Aufgabe: Prüfe lokal, ob Build und Tests mit der aktualisierten Abhängigkeit funktionieren, und repariere den Code, falls nicht.
+Wenn alles funktioniert, ändere nichts und melde ERFOLG.
+${hintBlock(job.hint)}${RULES}`;
   }
   const a = job.alerts ?? [];
-  const list = a.map((x) => `- ${x.ghsa} [${x.severity}] ${x.summary} | Manifest: ${x.manifest} | behoben ab: ${x.patched ?? 'unbekannt'}`).join('\n');
+  const list = a.map((x) => `- ${x.ghsa} [${x.severity}] ${x.summary} | Manifest: ${x.manifest} | Scope: ${x.scope} | verwundbar: ${x.vulnerableRange || '?'} | behoben ab: ${x.patched ?? 'unbekannt'}`).join('\n');
+  const patched = a.some((x) => x.patched);
   return `Du arbeitest im Repository ${job.repo} auf einem neuen Branch auf Basis von "${job.defaultBranch}".
 Für das Paket "${a[0]?.pkg}" (${a[0]?.ecosystem}) gibt es offene Sicherheitswarnungen, für die Dependabot keinen Pull Request erstellt hat
 (häufig weil es eine indirekte/transitive Abhängigkeit ist):
 ${list}
 
-Aufgabe: Aktualisiere die Abhängigkeiten so, dass keine verwundbare Version von "${a[0]?.pkg}" mehr verwendet wird
+${patched
+    ? `Aufgabe: Aktualisiere die Abhängigkeiten so, dass keine verwundbare Version von "${a[0]?.pkg}" mehr verwendet wird
 (z. B. direkte Abhängigkeit anheben, Elternpaket aktualisieren, Lockfile neu auflösen oder – nur wenn nötig – overrides/resolutions/constraints).
-Prüfe am Ende, dass im Lockfile nur noch gepatchte Versionen aufgelöst werden.
-${RULES}`;
+Prüfe am Ende, dass im Lockfile nur noch gepatchte Versionen aufgelöst werden.`
+    : `Es gibt noch keine gepatchte Version von "${a[0]?.pkg}".
+Aufgabe: Beseitige die Verwundbarkeit auf anderem Weg – z. B. das Paket durch eine sichere Alternative ersetzen, eine ungenutzte
+Abhängigkeit entfernen oder das Elternpaket so ändern, dass "${a[0]?.pkg}" nicht mehr gezogen wird.`}
+${hintBlock(job.hint)}${RULES}`;
 }
 
-async function runClaude(prompt: string, cwd: string): Promise<{ ok: boolean; summary: string; cost?: number }> {
-  const args = [
-    '-p', prompt,
-    '--output-format', 'json',
-    '--permission-mode', 'acceptEdits',
-    '--allowedTools', 'Bash,Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite',
-    '--disallowedTools', 'Bash(git push:*),Bash(git commit:*),Bash(gh:*)',
-    '--max-turns', String(config.maxTurns),
-  ];
+/** Startet `claude -p` und liest das JSON-Ergebnis. */
+async function claudeCall(prompt: string, cwd: string, extraArgs: string[], maxTurns: number, timeoutMin: number):
+  Promise<{ ok: boolean; text: string; structured: any; stderr: string; cost?: number }> {
+  const args = ['-p', prompt, '--output-format', 'json', '--max-turns', String(maxTurns), ...extraArgs];
   if (config.claudeModel) args.push('--model', config.claudeModel);
-  const r = await run(config.claudeBin, args, { cwd, timeoutMs: config.claudeTimeoutMin * 60_000 });
+  const r = await run(config.claudeBin, args, { cwd, timeoutMs: timeoutMin * 60_000 });
   let text = '';
+  let structured: any = null;
   let isError = r.code !== 0;
   let cost: number | undefined;
   try {
     const lines = r.stdout.trim().split('\n');
     const res = JSON.parse(lines[lines.length - 1]);
     text = String(res.result ?? '');
+    structured = res.structured_output ?? null;
     isError = isError || !!res.is_error;
     cost = res.total_cost_usd;
   } catch {
     text = (r.stdout || r.stderr).trim();
   }
-  const ok = !isError && /ERGEBNIS:\s*ERFOLG/i.test(text);
+  return { ok: !isError, text, structured, stderr: r.stderr, cost };
+}
+
+async function runClaude(prompt: string, cwd: string): Promise<{ ok: boolean; summary: string; cost?: number }> {
+  const r = await claudeCall(prompt, cwd, [
+    '--permission-mode', 'acceptEdits',
+    '--allowedTools', 'Bash,Read,Edit,MultiEdit,Write,Glob,Grep,TodoWrite',
+    '--disallowedTools', 'Bash(git push:*),Bash(git commit:*),Bash(git merge:*),Bash(git reset:*),Bash(git rebase:*),Bash(gh:*)',
+  ], config.maxTurns, config.claudeTimeoutMin);
+  const { text, stderr, cost } = r;
+  const ok = r.ok && /ERGEBNIS:\s*ERFOLG/i.test(text);
   const summary = text.replace(/ERGEBNIS:\s*\S+\s*$/i, '').trim().split('\n').slice(-8).join('\n').slice(0, 1500)
-    || (r.stderr.trim().slice(-500) || 'Keine Ausgabe von Claude.');
+    || (stderr.trim().slice(-500) || 'Keine Ausgabe von Claude.');
   return { ok, summary, cost };
 }
 
 async function commitIfNeeded(dir: string, message: string): Promise<boolean> {
   const status = await git(['status', '--porcelain'], dir);
-  if (!status.stdout.trim()) return false;
+  const merging = (await git(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], dir)).code === 0;
+  if (!status.stdout.trim() && !merging) return false;
   await git(['add', '-A'], dir);
-  const email = await git(['config', 'user.email'], dir);
-  const identity = email.stdout.trim() ? [] : ['-c', 'user.name=Dependency-Wächter', '-c', 'user.email=dependency-waechter@localhost'];
-  const r = await git([...identity, 'commit', '-m', message], dir);
+  const identity = await gitIdentity(dir);
+  const r = await git([...identity, 'commit', '--allow-empty', '-m', message], dir);
   if (r.code !== 0) throw new Error(`Commit fehlgeschlagen: ${r.stderr.trim().slice(0, 300)}`);
   return true;
 }
@@ -748,12 +855,30 @@ async function executeJob(job: Job): Promise<void> {
     await git(['checkout', '-B', branch], dir);
   }
   const startSha = (await git(['rev-parse', 'HEAD'], dir)).stdout.trim();
+  const mode = job.pr ? prMode(job.pr) : null;
 
-  const logText = job.kind === 'pr' && job.pr ? await failedLog(job.repo, job.pr) : '';
-  const result = await runClaude(buildPrompt(job, logText), dir);
+  // Konfliktmodus: Standard-Branch einmergen, Claude löst die Konflikte
+  let conflicts: string[] = [];
+  if (mode === 'conflict') {
+    const m = await git([...(await gitIdentity(dir)), 'merge', '--no-edit', `origin/${job.defaultBranch}`], dir);
+    conflicts = (await git(['diff', '--name-only', '--diff-filter=U'], dir)).stdout.trim().split('\n').filter(Boolean);
+    if (m.code !== 0 && !conflicts.length) throw new Error(`Merge von ${job.defaultBranch} fehlgeschlagen: ${(m.stderr || m.stdout).trim().slice(0, 300)}`);
+  }
+
+  const logText = mode === 'ci' && job.pr ? await failedLog(job.repo, job.pr) : '';
+  const result = await runClaude(buildPrompt(job, logText, conflicts), dir);
+  if (result.ok && conflicts.length) {
+    // Sicherheitsnetz: keine Konfliktmarker committen
+    const left = await git(['grep', '-l', '-E', '^(<{7}|>{7})( |$)', '--', ...conflicts], dir);
+    if (left.stdout.trim()) {
+      result.ok = false;
+      result.summary = `Konfliktmarker noch vorhanden in: ${left.stdout.trim().split('\n').join(', ')}\n${result.summary}`;
+    }
+  }
   t.lastResult = result.ok ? 'erfolg' : 'fehlgeschlagen';
 
   if (!result.ok) {
+    t.approvedMerge = false;
     await git(['reset', '--hard', startSha], dir);
     log('claude-fail', repoName, `Claude-Versuch ${t.attempts}/${config.maxAttempts} für „${job.title}“ fehlgeschlagen: ${result.summary.split('\n')[0]}`, job.pr?.url ?? job.alerts?.[0]?.url);
     if (job.pr) {
@@ -773,13 +898,22 @@ async function executeJob(job: Job): Promise<void> {
 
   const pkg = job.alerts?.[0]?.pkg;
   const committed = await commitIfNeeded(dir,
-    job.kind === 'pr'
+    mode === 'conflict'
+      ? `Merge ${job.defaultBranch} in ${branch}: Konflikte gelöst\n\n${job.title}\nAutomatisch durch Claude Code (Dependency-Wächter)`
+      : job.kind === 'pr'
       ? `fix(deps): Build/Tests nach Abhängigkeits-Update repariert\n\n${job.title}\nAutomatisch durch Claude Code (Dependency-Wächter)`
       : `fix(security): ${pkg} auf gepatchte Version aktualisiert\n\n${(job.alerts ?? []).map((a) => a.ghsa).join(', ')}\nAutomatisch durch Claude Code (Dependency-Wächter)`);
   const headSha = (await git(['rev-parse', 'HEAD'], dir)).stdout.trim();
 
   if (!committed && headSha === startSha) {
-    if (job.kind === 'pr' && job.pr) {
+    if (job.kind === 'pr' && job.pr && mode === 'verify') {
+      log('info', repoName, `Claude hat PR #${job.pr.number} lokal geprüft – keine Änderung nötig. ${result.summary.split('\n')[0]}`, job.pr.url);
+      const repo = repos.find((r) => r.fullName === job.repo);
+      const pr = repo?.prs.find((p) => p.number === job.pr!.number);
+      if (t.approvedMerge && repo && pr && pr.mergeable === 'MERGEABLE' && (pr.ci === 'success' || pr.ci === 'none')) {
+        if (!(await tryMerge(repo, pr))) t.approvedMerge = false;
+      }
+    } else if (job.kind === 'pr' && job.pr) {
       // Kein Code-Problem gefunden → fehlgeschlagene Jobs neu starten
       for (const id of new Set(job.pr.failedChecks.map((c) => c.url.match(/\/actions\/runs\/(\d+)/)?.[1]).filter(Boolean) as string[])) {
         await gh(['run', 'rerun', id, '-R', job.repo, '--failed']);
@@ -799,11 +933,13 @@ async function executeJob(job: Job): Promise<void> {
   const push = await git(pushArgs, dir);
   if (push.code !== 0) throw new Error(`Push fehlgeschlagen: ${push.stderr.trim().slice(0, 300)}`);
   t.lastSha = undefined;
+  // nach einem Fix nicht bis zum regulären Scan warten, um grüne CI zu erkennen
+  if (t.approvedMerge) nextScanAt = Math.min(nextScanAt, Date.now() + 15 * 60_000);
 
   let url = job.pr?.url ?? '';
   if (job.kind === 'pr' && job.pr) {
     await gh(['pr', 'comment', String(job.pr.number), '-R', job.repo, '--body',
-      `🤖 **Dependency-Wächter / Claude Code** hat den Branch repariert (Versuch ${t.attempts}).\n\n${result.summary}\n\nDie CI läuft jetzt erneut; bei Erfolg wird automatisch gemergt.`]);
+      `🤖 **Dependency-Wächter / Claude Code** hat ${mode === 'conflict' ? `die Merge-Konflikte mit \`${job.defaultBranch}\` gelöst` : 'den Branch repariert'} (Versuch ${t.attempts}).\n\n${result.summary}\n\nDie CI läuft jetzt erneut; bei Erfolg wird automatisch gemergt.`]);
   } else {
     const body = `Automatisch erstellt durch **Dependency-Wächter / Claude Code**.\n\nBehebt:\n${(job.alerts ?? [])
       .map((a) => `- [${a.ghsa}](${a.url}) (${a.severity}): ${a.summary}`).join('\n')}\n\n**Claude:**\n${result.summary}`;
@@ -827,11 +963,278 @@ async function processQueue(): Promise<void> {
   try {
     await executeJob(job);
   } catch (e) {
+    // ohne erfolgreichen Fix darf eine Merge-Freigabe nicht stehen bleiben
+    const t = state.track[job.key];
+    if (t) { t.approvedMerge = false; saveState(); }
     log('error', job.repo.split('/')[1], `Job „${job.title}“ abgebrochen: ${(e as Error).message}`);
   } finally {
     runningJob = null;
     setTimeout(() => void processQueue(), 1000);
   }
+}
+
+// ── KI-Bewertung von Prüffällen ────────────────────────────────────────
+
+/** Findet zu einem Track-Schlüssel den aktuellen PR bzw. die Alerts. */
+function resolveKey(key: string): { repo: RepoInfo; pr?: PrInfo; alerts?: AlertInfo[] } | null {
+  const prM = key.match(/^(.+)#(\d+)$/);
+  if (prM) {
+    const repo = repos.find((r) => r.fullName === prM[1]);
+    const pr = repo?.prs.find((p) => p.number === Number(prM[2]));
+    return repo && pr ? { repo, pr } : null;
+  }
+  const i = key.indexOf(':alert:');
+  if (i < 0) return null;
+  const repo = repos.find((r) => r.fullName === key.slice(0, i));
+  const rest = key.slice(i + ':alert:'.length);
+  const j = rest.indexOf(':');
+  const eco = rest.slice(0, j);
+  const pkg = rest.slice(j + 1);
+  const alerts = repo?.alerts.filter((a) => a.ecosystem === eco && a.pkg === pkg) ?? [];
+  return repo && alerts.length ? { repo, alerts } : null;
+}
+
+const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb', 'poetry.lock',
+  'Pipfile.lock', 'uv.lock', 'Cargo.lock', 'composer.lock', 'Gemfile.lock', 'go.sum', 'packages.lock.json', 'gradle.lockfile'];
+
+async function prContext(repo: RepoInfo, pr: PrInfo, dir: string): Promise<string> {
+  const base = `origin/${repo.defaultBranch}`;
+  const stat = await git(['diff', '--stat', `${base}...HEAD`], dir);
+  const diff = await git(['diff', `${base}...HEAD`, '--', '.', ...LOCKFILES.map((f) => `:(exclude,glob)**/${f}`)], dir);
+  let body = '';
+  let comments = '';
+  try {
+    const v = await ghJson<any>(['pr', 'view', String(pr.number), '-R', repo.fullName, '--json', 'body,comments']);
+    body = String(v?.body ?? '').slice(0, 5000);
+    comments = (v?.comments ?? []).slice(-5)
+      .map((c: any) => `[${c.author?.login ?? '?'}] ${String(c.body ?? '').slice(0, 1000)}`).join('\n---\n');
+  } catch { /* optional */ }
+  const logText = pr.ci === 'failure' ? await failedLog(repo.fullName, pr) : '';
+  return `Pull Request #${pr.number}: "${pr.title}" (${pr.url})
+Branch: ${pr.branch} (${pr.kind === 'dependabot' ? 'Dependabot' : 'von Claude erstellt'}) → ${repo.defaultBranch}
+CI: ${pr.ci}${pr.failedChecks.length ? ` – fehlgeschlagen: ${pr.failedChecks.map((c) => c.name).join(', ')}` : ''}
+Mergebar: ${pr.mergeable}
+Bisherige Claude-Reparaturversuche: ${pr.attempts}
+
+PR-Beschreibung (gekürzt, enthält bei Dependabot meist Release-Notes/Changelog):
+${body || '(leer)'}
+
+Geänderte Dateien:
+${stat.stdout.trim().slice(0, 3000) || '(keine)'}
+
+Diff ohne Lockfiles (gekürzt):
+\`\`\`diff
+${diff.stdout.slice(0, 14_000) || '(nur Lockfile-Änderungen)'}
+\`\`\`
+${logText ? `\nAuszug aus dem CI-Log:\n\`\`\`\n${logText}\n\`\`\`\n` : ''}
+${comments ? `\nLetzte Kommentare im PR:\n${comments}\n` : ''}`;
+}
+
+function alertContext(alerts: AlertInfo[]): string {
+  return `Offene Dependabot-Sicherheitswarnungen für das Paket "${alerts[0].pkg}" (${alerts[0].ecosystem}), für die es keinen PR gibt:
+${alerts.map((a) => `- ${a.ghsa} [${a.severity}] ${a.summary}
+  Manifest: ${a.manifest} · Scope: ${a.scope} · verwundbar: ${a.vulnerableRange || '?'} · behoben ab: ${a.patched ?? 'KEINE Fix-Version'} · ${a.url}`).join('\n')}`;
+}
+
+const ASSESS_SCHEMA = {
+  type: 'object',
+  properties: {
+    empfehlung: { type: 'string', enum: ['MERGEN', 'LOESEN', 'VERWERFEN', 'MANUELL'] },
+    risiko: { type: 'string', enum: ['niedrig', 'mittel', 'hoch'] },
+    kurzfassung: { type: 'string', description: 'Ein Satz: Was ist das Problem und was empfiehlst du?' },
+    begruendung: { type: 'string', description: 'Begründung in 3–8 Sätzen mit den konkreten Befunden' },
+    plan: { type: 'string', description: 'Bei LOESEN: konkrete Arbeitsschritte für den Reparatur-Agenten. Sonst leer.' },
+    verwerfen_grund: { type: 'string', enum: [...DISMISS_REASONS], description: 'Nur bei VERWERFEN' },
+  },
+  required: ['empfehlung', 'risiko', 'kurzfassung', 'begruendung', 'plan'],
+};
+
+function buildAssessPrompt(repo: RepoInfo, reason: string, context: string, isPr: boolean): string {
+  return `Du bist Gutachter für Abhängigkeits- und Sicherheitsupdates im Repository ${repo.fullName}.
+Der Dependency-Wächter hat einen Fall zur manuellen Prüfung markiert. Grund:
+"${reason}"
+
+${context}
+
+Untersuche das Repository (Arbeitskopie im aktuellen Verzeichnis${isPr ? ', der PR-Branch ist ausgecheckt' : ''}):
+Wie und wo wird das Paket genutzt? Gibt es Breaking Changes zwischen alter und neuer Version (Changelog, ggf. im Web nachsehen)?
+Hängt ein CI-Fehler wirklich mit dem Update zusammen? Ist die Abhängigkeit nur für Entwicklung/Build oder auch zur Laufzeit relevant?
+Du darfst KEINE Dateien ändern und nichts installieren – nur lesen und analysieren.
+
+Wähle genau eine Empfehlung:
+${isPr
+    ? `- MERGEN: Der PR kann so, wie er ist, gemergt werden (z. B. harmloses Update; CI-Fehler hat nachweislich nichts mit dem Update zu tun; keine CI, aber das Update ist unkritisch).
+- LOESEN: Ein Reparatur-Agent (Claude Code mit Schreibrechten) soll das Problem beheben – Code an die neue Version anpassen,
+  Merge-Konflikte lösen, Lockfile neu auflösen. Danach wird bei grüner CI automatisch gemergt. Schreibe in "plan" konkrete Schritte.`
+    : `- LOESEN: Ein Reparatur-Agent (Claude Code mit Schreibrechten) soll die Lücke beheben – Version anheben, Elternpaket aktualisieren,
+  overrides setzen, Paket ersetzen oder ungenutzte Abhängigkeit entfernen. Er erstellt einen PR, der bei grüner CI gemergt wird.
+  Schreibe in "plan" konkrete Schritte.
+- VERWERFEN: Die Warnung betrifft das Projekt praktisch nicht oder das Risiko ist tragbar (z. B. nur Dev-/Build-Abhängigkeit
+  ohne Angriffsfläche, verwundbare Funktion wird nachweislich nicht genutzt). Der Alert wird bei GitHub mit Begründung geschlossen.
+  Setze "verwerfen_grund" (tolerable_risk, not_used, inaccurate, no_bandwidth). Nur empfehlen, wenn du dir sicher bist.`}
+- MANUELL: Ein Mensch muss entscheiden (z. B. große Migration, unklare Sicherheitslage, Architekturentscheidung).
+
+Bewerte das Risiko der empfohlenen Aktion (niedrig/mittel/hoch). Antworte auf Deutsch, knapp und konkret.`;
+}
+
+function isAssessQueued(key: string): 'queued' | 'running' | null {
+  if (runningAssess?.key === key) return 'running';
+  return assessQueue.some((j) => j.key === key) ? 'queued' : null;
+}
+
+function enqueueAssess(key: string): boolean {
+  if (isAssessQueued(key)) return true;
+  const target = resolveKey(key);
+  if (!target) return false;
+  assessQueue.push({
+    key,
+    repo: target.repo.fullName,
+    title: target.pr ? `PR #${target.pr.number} ${target.pr.title}` : `Alert ${target.alerts![0].pkg}`,
+  });
+  void processAssessQueue();
+  return true;
+}
+
+async function executeAssess(job: AssessJob): Promise<void> {
+  const target = resolveKey(job.key);
+  if (!target) throw new Error('Der Fall ist nicht mehr offen – bitte neu scannen.');
+  const { repo, pr, alerts } = target;
+  const dir = await prepareWorktree(repo.fullName, repo.defaultBranch, path.join(config.workDir, '_bewertung'));
+  if (pr) {
+    const co = await git(['checkout', '-B', pr.branch, `origin/${pr.branch}`], dir);
+    if (co.code !== 0) throw new Error(`Branch ${pr.branch} nicht gefunden: ${co.stderr.trim().slice(0, 200)}`);
+  }
+  const t = (state.track[job.key] ??= { attempts: 0 });
+  const context = pr ? await prContext(repo, pr, dir) : alertContext(alerts!);
+  const reason = t.manualText ?? 'manuelle Prüfung angefordert';
+  const r = await claudeCall(buildAssessPrompt(repo, reason, context, !!pr), dir, [
+    '--json-schema', JSON.stringify(ASSESS_SCHEMA),
+    '--allowedTools', [
+      'Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch',
+      'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git status:*)', 'Bash(git grep:*)', 'Bash(ls:*)',
+      'Bash(npm ls:*)', 'Bash(npm view:*)', 'Bash(npm explain:*)', 'Bash(pnpm why:*)', 'Bash(yarn why:*)',
+      'Bash(pip show:*)', 'Bash(go mod why:*)', 'Bash(cargo tree:*)',
+    ].join(','),
+    '--disallowedTools', 'Edit,Write,MultiEdit,NotebookEdit,Bash(git push:*),Bash(git commit:*),Bash(gh:*)',
+  ], Math.min(config.maxTurns, 40), Math.min(config.claudeTimeoutMin, 20));
+
+  let o = r.structured;
+  if (!o) {
+    const m = r.text.match(/\{[\s\S]*"empfehlung"[\s\S]*\}/);
+    try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
+  }
+  const at = new Date().toISOString();
+  if (!r.ok || !o?.empfehlung) {
+    const err = (r.text || r.stderr).trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'Keine verwertbare Antwort von Claude.';
+    t.assessment = { at, error: err, sha: pr?.headSha };
+    saveState();
+    throw new Error(`KI-Bewertung fehlgeschlagen: ${err}`);
+  }
+  let verdict: Verdict = ['MERGEN', 'LOESEN', 'VERWERFEN', 'MANUELL'].includes(o.empfehlung) ? o.empfehlung : 'MANUELL';
+  if (pr && verdict === 'VERWERFEN') verdict = 'MANUELL';
+  if (!pr && verdict === 'MERGEN') verdict = 'LOESEN';
+  t.assessment = {
+    at,
+    verdict,
+    risk: ['niedrig', 'mittel', 'hoch'].includes(o.risiko) ? o.risiko : 'mittel',
+    summary: String(o.kurzfassung ?? '').slice(0, 500),
+    reasoning: String(o.begruendung ?? '').slice(0, 4000),
+    plan: String(o.plan ?? '').slice(0, 4000),
+    dismissReason: DISMISS_REASONS.includes(o.verwerfen_grund) ? o.verwerfen_grund : undefined,
+    sha: pr?.headSha,
+  };
+  saveState();
+  log('assess', repo.name, `KI-Bewertung „${job.title}“: ${VERDICT_LABEL[verdict]} (Risiko ${t.assessment.risk}) – ${t.assessment.summary}`,
+    pr?.url ?? alerts?.[0]?.url);
+}
+
+const VERDICT_LABEL: Record<Verdict, string> = { MERGEN: 'Mergen', LOESEN: 'Lösen lassen', VERWERFEN: 'Alert verwerfen', MANUELL: 'Manuell entscheiden' };
+
+async function processAssessQueue(): Promise<void> {
+  if (runningAssess) return;
+  const job = assessQueue.shift();
+  if (!job) return;
+  runningAssess = { ...job, startedAt: new Date().toISOString() };
+  try {
+    await executeAssess(job);
+  } catch (e) {
+    log('error', job.repo.split('/')[1], (e as Error).message);
+  } finally {
+    runningAssess = null;
+    setTimeout(() => void processAssessQueue(), 1000);
+  }
+}
+
+/** Führt eine Aktion zu einem Prüffall aus (per Klick aus der Oberfläche). */
+async function act(key: string, action: string): Promise<{ ok: boolean; message?: string; error?: string }> {
+  const target = resolveKey(key);
+  if (!target) return { ok: false, error: 'Der Fall ist nicht mehr offen – bitte neu scannen.' };
+  const { repo, pr, alerts } = target;
+  const t = (state.track[key] ??= { attempts: 0 });
+  const hint = t.assessment?.verdict === 'LOESEN' || action === 'fix' ? t.assessment?.plan : undefined;
+  if (isQueued(key)) return { ok: false, error: 'Claude arbeitet bereits an diesem Fall.' };
+
+  if (action === 'merge') {
+    if (!pr) return { ok: false, error: 'Mergen geht nur bei Pull Requests.' };
+    await clearManual(repo, key, pr);
+    if (pr.mergeable === 'CONFLICTING') {
+      t.approvedMerge = true;
+      saveState();
+      enqueue({ key, kind: 'pr', repo: repo.fullName, defaultBranch: repo.defaultBranch, title: pr.title, pr, forced: true, hint });
+      log('info', repo.name, `PR #${pr.number}: Merge freigegeben – Claude löst zuerst die Konflikte`, pr.url);
+      return { ok: true, message: 'Claude löst die Konflikte – danach wird bei grüner CI gemergt.' };
+    }
+    if (pr.ci === 'pending' || pr.mergeable !== 'MERGEABLE') {
+      t.approvedMerge = true;
+      saveState();
+      log('info', repo.name, `PR #${pr.number}: Merge freigegeben – wird gemergt, sobald die CI durch ist`, pr.url);
+      nextScanAt = Math.min(nextScanAt, Date.now() + 10 * 60_000);
+      return { ok: true, message: 'Merge freigegeben – erfolgt, sobald die CI fertig und grün ist.' };
+    }
+    const err = await tryMerge(repo, pr);
+    if (err) {
+      await markManual(repo, key, `PR #${pr.number}: Merge fehlgeschlagen – ${err}`, pr.url, pr);
+      return { ok: false, error: `Merge fehlgeschlagen: ${err}` };
+    }
+    delete state.track[key];
+    saveState();
+    return { ok: true, message: `PR #${pr.number} gemergt.` };
+  }
+
+  if (action === 'fix') {
+    await clearManual(repo, key, pr);
+    if (pr) {
+      t.approvedMerge = true;
+      t.lastSha = undefined;
+      saveState();
+      enqueue({ key, kind: 'pr', repo: repo.fullName, defaultBranch: repo.defaultBranch, title: pr.title, pr, forced: true, hint });
+      log('info', repo.name, `PR #${pr.number}: Reparatur durch Claude freigegeben${hint ? ' (mit Plan aus der KI-Bewertung)' : ''}`, pr.url);
+      return { ok: true, message: 'Claude-Auftrag eingeplant – nach Erfolg wird bei grüner CI gemergt.' };
+    }
+    enqueue({ key, kind: 'alert', repo: repo.fullName, defaultBranch: repo.defaultBranch, title: `Sicherheitsupdate ${alerts![0].pkg}`, alerts, forced: true, hint });
+    log('info', repo.name, `${alerts![0].pkg}: Behebung durch Claude freigegeben${hint ? ' (mit Plan aus der KI-Bewertung)' : ''}`, alerts![0].url);
+    return { ok: true, message: 'Claude-Auftrag eingeplant – es entsteht ein PR, der bei grüner CI gemergt wird.' };
+  }
+
+  if (action === 'dismiss') {
+    if (!alerts) return { ok: false, error: 'Verwerfen geht nur bei Sicherheits-Alerts.' };
+    const reason = t.assessment?.dismissReason ?? 'tolerable_risk';
+    const comment = `Dependency-Wächter (KI-Bewertung): ${t.assessment?.summary ?? 'manuell verworfen'}`.slice(0, 280);
+    const errors: string[] = [];
+    for (const a of alerts) {
+      const r = await gh(['api', '-X', 'PATCH', `repos/${repo.fullName}/dependabot/alerts/${a.number}`,
+        '-f', 'state=dismissed', '-f', `dismissed_reason=${reason}`, '-f', `dismissed_comment=${comment}`, '--silent']);
+      if (r.code !== 0) errors.push(`#${a.number}: ${(r.stderr || r.stdout).trim().slice(0, 150)}`);
+    }
+    if (errors.length) return { ok: false, error: `Verwerfen fehlgeschlagen: ${errors.join('; ')}` };
+    log('info', repo.name, `${alerts.length} Alert(s) für ${alerts[0].pkg} verworfen (${reason})`, alerts[0].url);
+    delete state.track[key];
+    saveState();
+    void scanAll();
+    return { ok: true, message: `${alerts.length} Alert(s) verworfen.` };
+  }
+
+  return { ok: false, error: `Unbekannte Aktion: ${action}` };
 }
 
 // ── Tägliche Zusammenfassung ───────────────────────────────────────────
@@ -882,11 +1285,24 @@ function statusPayload() {
     nextScanAt: new Date(nextScanAt).toISOString(),
     running: runningJob,
     queue: queue.map((j) => ({ key: j.key, repo: j.repo, title: j.title, kind: j.kind })),
+    assessRunning: runningAssess,
+    assessQueue: assessQueue.map((j) => ({ key: j.key, repo: j.repo, title: j.title })),
     repos,
     history: state.history.slice(0, 100),
     manual: Object.entries(state.track)
       .filter(([, t]) => t.manualNotified)
-      .map(([key, t]) => ({ key, repo: t.manualRepo ?? key.split(/[#:]/)[0], text: t.manualText ?? '', url: t.manualUrl ?? '', attempts: t.attempts })),
+      .map(([key, t]) => {
+        const target = resolveKey(key);
+        return {
+          key, repo: t.manualRepo ?? key.split(/[#:]/)[0], text: t.manualText ?? '', url: t.manualUrl ?? '', attempts: t.attempts,
+          kind: target?.pr ? 'pr' : target?.alerts ? 'alert' : 'unknown',
+          pr: target?.pr ? { number: target.pr.number, ci: target.pr.ci, mergeable: target.pr.mergeable, headSha: target.pr.headSha } : null,
+          hasPatch: target?.alerts ? target.alerts.some((a) => a.patched) : null,
+          assessment: t.assessment ?? null,
+          assessing: isAssessQueued(key),
+          busy: isQueued(key),
+        };
+      }),
     initialized: state.initialized,
     dataDir: DATA_DIR,
   };
@@ -1001,7 +1417,23 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (req.method === 'POST' && p === '/cancel-queue') {
     queue.length = 0;
+    assessQueue.length = 0;
     return send({ ok: true });
+  }
+
+  if (req.method === 'POST' && p === '/assess') {
+    const body = await readBody(req);
+    const keys = body.all
+      ? Object.entries(state.track).filter(([k, t]) => t.manualNotified && (!t.assessment || t.assessment.error) && !isQueued(k)).map(([k]) => k)
+      : [String(body.key ?? '')];
+    const ok = keys.filter((k) => enqueueAssess(k));
+    if (!body.all && !ok.length) return send({ ok: false, error: 'Der Fall ist nicht mehr offen – bitte neu scannen.' });
+    return send({ ok: true, count: ok.length });
+  }
+
+  if (req.method === 'POST' && p === '/act') {
+    const body = await readBody(req);
+    return send(await act(String(body.key ?? ''), String(body.action ?? '')));
   }
 
   res.statusCode = 404;

@@ -11,13 +11,26 @@ Ein Tab in CloudCLI UI (claudecodeui), der alle GitHub-Repos eines Kontos auf Si
 | Dependabot-PR, **CI rot** | Claude Code checkt den Branch aus, liest das CI-Log, repariert den Code, testet lokal, committet und pusht. Kommentar im PR, Pushover-Nachricht. Danach läuft die CI neu und der PR wird bei Grün gemergt. |
 | Claude findet keinen Code-Fehler | fehlgeschlagene CI-Jobs werden neu gestartet (z. B. bei instabilen Tests) |
 | **Alert ohne PR** (oft transitive Abhängigkeiten) | nach einer Wartezeit (Standard 12 Std) erstellt Claude einen eigenen Branch `claude/security-<paket>` und einen PR |
-| Merge-Konflikt | zuerst `@dependabot rebase`, sonst manuelle Prüfung |
+| Merge-Konflikt | zuerst `@dependabot rebase`, sonst manuelle Prüfung, wobei Claude die Konflikte per Klick lösen kann |
 | Nach X Fehlversuchen / kein Fix verfügbar / keine CI | Label `manuelle-pruefung` und Kommentar am PR, Eintrag unter „Braucht deine Prüfung“, Pushover-Nachricht |
 | Täglich zur eingestellten Uhrzeit | Pushover-Zusammenfassung |
 
 Beim **ersten Scan** wird nur bestandsaufgenommen, ohne zu mergen und ohne Claude zu starten. Die Automatik beginnt ab dem zweiten Scan, also nach dem ersten Intervall oder wenn du „Jetzt prüfen“ klickst.
 
 Im Dashboard siehst du Kacheln (Alerts nach Schweregrad, PR-Status, laufende Claude-Aufträge), die Liste „Braucht deine Prüfung“, eine Tabelle aller Repos mit aufklappbaren Details sowie den Verlauf. Pro PR oder Alert gibt es die Knöpfe „Claude reparieren lassen“ und „Automatik freigeben“. Repos, in denen Dependabot ausgeschaltet ist, lassen sich per Knopf aktivieren.
+
+## Prüffälle: KI-Bewertung und Ausführen per Klick
+
+Unter „Braucht deine Prüfung“ hat jeder Fall den Knopf **🔍 KI bewerten**, und mit **Alle bewerten** bewertest du alle offenen Fälle auf einmal. Claude untersucht den Fall nur lesend, ohne Dateien zu ändern. Grundlage sind der Diff ohne Lockfiles, die PR-Beschreibung mit den Release-Notes, das CI-Log, frühere Versuche und Kommentare sowie der Scope des Alerts (Laufzeit oder Entwicklung). Bei Bedarf liest Claude auch Changelogs im Web. Das Ergebnis:
+
+| Empfehlung | Ein Klick auf „✓ …“ bewirkt |
+|---|---|
+| **Mergen** (nur PRs) | sofortiger Merge. Bei Konflikten löst Claude sie zuerst, läuft die CI noch, wird gemergt, sobald sie grün ist. |
+| **Lösen lassen** | Claude Code bekommt den Auftrag zusammen mit dem Plan aus der Bewertung: Code anpassen, Konflikte lösen oder Lockfile neu auflösen, bei Alerts ohne Fix-Version auch das Paket ersetzen oder entfernen. Danach wird gemergt, sobald die CI grün ist. Hat ein Repo keine CI, wird gemergt, wenn Claude Build und Tests lokal erfolgreich ausgeführt hat. |
+| **Alert verwerfen** (nur Alerts) | Der Alert wird bei GitHub mit Grund (z. B. `not_used`) und Begründung geschlossen. |
+| **Manuell entscheiden** | Es gibt keine Empfehlung. Du kannst trotzdem jede Aktion auslösen. |
+
+Zu jeder Bewertung gibt es die Einschätzung des Risikos, eine Kurzfassung und unter **Details** die Begründung und den Plan. Aktionen, die nicht der Empfehlung entsprechen, fragen vorher nach. Ändert sich ein PR nach der Bewertung, wird sie als „veraltet“ markiert. Bewertungen laufen in einer eigenen Warteschlange und einer eigenen Arbeitskopie (`work/_bewertung/`) und warten nicht auf laufende Reparaturen. Scheitert ein ausgelöster Auftrag, landet der Fall wieder unter „Braucht deine Prüfung“.
 
 ## Voraussetzungen auf dem Server
 

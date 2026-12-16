@@ -14,16 +14,41 @@ interface Status {
   nextScanAt: string;
   running: { key: string; repo: string; title: string; kind: string; startedAt: string } | null;
   queue: { key: string; repo: string; title: string; kind: string }[];
+  assessRunning: { key: string; repo: string; title: string; startedAt: string } | null;
+  assessQueue: { key: string; repo: string; title: string }[];
   repos: any[];
   history: { time: string; type: string; repo: string; text: string; url?: string }[];
-  manual: { key: string; repo: string; text: string; url: string; attempts: number }[];
+  manual: Manual[];
   initialized: boolean;
   dataDir: string;
 }
 
+type Verdict = 'MERGEN' | 'LOESEN' | 'VERWERFEN' | 'MANUELL';
+
+interface Assessment {
+  at: string; verdict?: Verdict; risk?: string; summary?: string; reasoning?: string; plan?: string;
+  dismissReason?: string; sha?: string; error?: string;
+}
+
+interface Manual {
+  key: string; repo: string; text: string; url: string; attempts: number;
+  kind: 'pr' | 'alert' | 'unknown';
+  pr: { number: number; ci: string; mergeable: string; headSha: string } | null;
+  hasPatch: boolean | null;
+  assessment: Assessment | null;
+  assessing: 'queued' | 'running' | null;
+  busy: boolean;
+}
+
+const VERDICT_LABEL: Record<Verdict, string> = { MERGEN: 'Mergen', LOESEN: 'Lösen lassen', VERWERFEN: 'Alert verwerfen', MANUELL: 'Manuell entscheiden' };
+const VERDICT_ACTION: Partial<Record<Verdict, string>> = { MERGEN: 'merge', LOESEN: 'fix', VERWERFEN: 'dismiss' };
+const DISMISS_LABEL: Record<string, string> = {
+  tolerable_risk: 'Risiko tragbar', not_used: 'wird nicht genutzt', inaccurate: 'Fehlalarm', no_bandwidth: 'keine Kapazität',
+};
+
 const SEV_LABEL: Record<Sev, string> = { critical: 'Kritisch', high: 'Hoch', medium: 'Mittel', low: 'Niedrig', unknown: '?' };
 const TYPE_ICON: Record<string, string> = {
-  merge: '✅', 'claude-ok': '🤖', 'claude-fail': '⚠️', manual: '🛑', alert: '🚨', info: 'ℹ️', error: '❌',
+  merge: '✅', 'claude-ok': '🤖', 'claude-fail': '⚠️', manual: '🛑', alert: '🚨', assess: '🔍', info: 'ℹ️', error: '❌',
 };
 
 const esc = (s: unknown) =>
@@ -75,6 +100,12 @@ const CSS = `
 .dw .set input[type=text],.dw .set input[type=password],.dw .set input[type=number],.dw .set select{font:inherit;width:170px;padding:3px 6px;border:1px solid var(--bd);border-radius:5px;background:var(--bg);color:var(--tx)}
 .dw .set h3{grid-column:1/-1;font-size:13px;margin:12px 0 0;color:var(--mu)}
 .dw .filter button.on{border-color:var(--ac);color:var(--ac)}
+.dw .mcard .assess{margin:8px 0 2px 24px;padding-top:8px;border-top:1px dashed var(--bd)}
+.dw .mcard .assess .row{margin:4px 0}
+.dw .why{white-space:pre-line;margin:6px 0;padding:6px 10px;border-left:3px solid var(--bd)}
+.dw .why b{display:block;margin-top:4px}
+.dw .v-MERGEN{color:var(--ok)}.dw .v-LOESEN{color:var(--ac)}.dw .v-VERWERFEN{color:var(--med)}.dw .v-MANUELL{color:var(--bad)}
+.dw .r-niedrig{color:var(--ok)}.dw .r-mittel{color:var(--pend)}.dw .r-hoch{color:var(--bad)}
 `;
 
 let root: HTMLElement | null = null;
@@ -83,6 +114,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let unsubCtx: (() => void) | null = null;
 let last: Status | null = null;
 const expanded = new Set<string>();
+const openAssess = new Set<string>();
 let showSettings = false;
 let onlyProblems = false;
 let toast: { text: string; err: boolean } | null = null;
@@ -164,6 +196,62 @@ function renderRepoDetail(r: any, s: Status): string {
     <b>Pull Requests</b>${prs}<b>Sicherheits-Alerts</b>${alerts}</div></td></tr>`;
 }
 
+/** Mögliche Aktionen eines Prüffalls: [Aktion, Beschriftung] */
+function actionsFor(m: Manual): [string, string][] {
+  if (m.kind === 'pr' && m.pr) {
+    const merge = m.pr.mergeable === 'CONFLICTING' ? 'Konflikte lösen & mergen'
+      : m.pr.ci === 'failure' ? 'Trotzdem mergen'
+      : m.pr.ci === 'pending' || m.pr.mergeable !== 'MERGEABLE' ? 'Mergen, sobald CI grün' : 'Jetzt mergen';
+    return [['merge', merge], ['fix', 'Claude lösen lassen']];
+  }
+  if (m.kind === 'alert') return [['fix', 'Claude beheben lassen'], ['dismiss', 'Alert verwerfen']];
+  return [];
+}
+
+function renderAssessment(m: Manual): string {
+  const a = m.assessment;
+  if (m.busy) return '<div class="assess"><span class="badge pending">🤖 Claude arbeitet an diesem Fall…</span></div>';
+  if (m.assessing) {
+    return `<div class="assess"><span class="badge pending">🔍 ${m.assessing === 'running' ? 'KI bewertet gerade…' : 'Bewertung in Warteschlange'}</span></div>`;
+  }
+  if (!a) return '';
+  if (a.error || !a.verdict) {
+    return `<div class="assess row"><span class="badge failure">Bewertung fehlgeschlagen</span><span class="mu">${esc(a.error)}</span>
+      <button class="sm" data-a="assess" data-key="${esc(m.key)}">Erneut bewerten</button></div>`;
+  }
+  const open = openAssess.has(m.key);
+  const stale = m.pr && a.sha && a.sha !== m.pr.headSha;
+  const recommended = VERDICT_ACTION[a.verdict];
+  const acts = actionsFor(m);
+  const primary = acts.find(([act]) => act === recommended);
+  const others = acts.filter(([act]) => act !== recommended);
+  const dismissNote = a.verdict === 'VERWERFEN' && a.dismissReason ? ` (${DISMISS_LABEL[a.dismissReason] ?? a.dismissReason})` : '';
+  return `<div class="assess">
+    <div class="row"><span class="badge v-${a.verdict}">Empfehlung: ${VERDICT_LABEL[a.verdict]}${esc(dismissNote)}</span>
+      <span class="badge r-${esc(a.risk)}">Risiko ${esc(a.risk)}</span>
+      <span style="flex:1">${esc(a.summary)}</span>
+      <span class="mu" title="${esc(new Date(a.at).toLocaleString('de-DE'))}">🔍 ${rel(a.at)}</span>
+      ${stale ? '<span class="badge pending" title="Der PR hat sich seit der Bewertung geändert">veraltet</span>' : ''}</div>
+    ${open ? `<div class="why"><b>Begründung</b>${esc(a.reasoning)}${a.plan ? `<b>Plan für Claude</b>${esc(a.plan)}` : ''}</div>` : ''}
+    <div class="row">
+      ${primary ? `<button class="pri sm" data-a="act" data-act="${primary[0]}" data-key="${esc(m.key)}">✓ ${esc(primary[1])}</button>` : ''}
+      ${others.map(([act, label]) => `<button class="sm" data-a="act" data-act="${act}" data-key="${esc(m.key)}"
+          data-confirm="${esc(`Die KI empfiehlt „${VERDICT_LABEL[a.verdict!]}“. Trotzdem „${label}“ ausführen?`)}">${esc(label)}</button>`).join('')}
+      <button class="sm" data-a="why" data-key="${esc(m.key)}">${open ? 'Details ▾' : 'Details ▸'}</button>
+      <button class="sm" data-a="assess" data-key="${esc(m.key)}">Neu bewerten</button>
+    </div></div>`;
+}
+
+function renderManualCard(m: Manual): string {
+  const canAssess = !m.assessment && !m.assessing && !m.busy && m.kind !== 'unknown';
+  return `<div class="card mcard"><div class="row"><span>🛑</span>
+      <span style="flex:1;white-space:pre-line"><b>${esc(m.repo.split('/')[1] ?? m.repo)}</b> – ${esc(m.text)}</span>
+      ${m.url ? `<a href="${esc(m.url)}" target="_blank">Öffnen</a>` : ''}
+      ${canAssess ? `<button class="sm pri" data-a="assess" data-key="${esc(m.key)}">🔍 KI bewerten</button>` : ''}
+      <button class="sm" data-a="release" data-key="${esc(m.key)}">Automatik freigeben</button></div>
+    ${renderAssessment(m)}</div>`;
+}
+
 function renderMain(s: Status): string {
   const repos = s.repos;
   const alerts = repos.flatMap((r) => r.alerts);
@@ -192,15 +280,15 @@ function renderMain(s: Status): string {
       ${open ? renderRepoDetail(r, s) : ''}`;
   }).join('');
 
-  const manual = s.manual.map((m) => `<div class="card row"><span>🛑</span>
-      <span style="flex:1"><b>${esc(m.repo.split('/')[1] ?? m.repo)}</b> – ${esc(m.text)}</span>
-      ${m.url ? `<a href="${esc(m.url)}" target="_blank">Öffnen</a>` : ''}
-      <button class="sm" data-a="release" data-key="${esc(m.key)}">Automatik freigeben</button></div>`).join('');
+  const manual = s.manual.map(renderManualCard).join('');
+  const unassessed = s.manual.filter((m) => (!m.assessment || m.assessment.error) && !m.assessing && !m.busy && m.kind !== 'unknown').length;
 
-  const work = s.running
-    ? `<div class="card row"><span class="badge pending">🤖 läuft seit ${rel(s.running.startedAt).replace('vor ', '')}</span><b>${esc(s.running.repo)}</b> ${esc(s.running.title)}
-       ${s.queue.length ? `<span class="mu">+ ${s.queue.length} in Warteschlange</span><button class="sm" data-a="cancel-queue">Warteschlange leeren</button>` : ''}</div>`
-    : '';
+  const waiting = s.queue.length + s.assessQueue.length;
+  const work = [
+    s.running ? `<div class="card row"><span class="badge pending">🤖 läuft seit ${rel(s.running.startedAt).replace('vor ', '')}</span><b>${esc(s.running.repo)}</b> ${esc(s.running.title)}</div>` : '',
+    s.assessRunning ? `<div class="card row"><span class="badge pending">🔍 bewertet seit ${rel(s.assessRunning.startedAt).replace('vor ', '')}</span><b>${esc(s.assessRunning.repo)}</b> ${esc(s.assessRunning.title)}</div>` : '',
+    waiting ? `<div class="row"><span class="mu">${s.queue.length} Reparatur(en) und ${s.assessQueue.length} Bewertung(en) in Warteschlange</span><button class="sm" data-a="cancel-queue">Warteschlangen leeren</button></div>` : '',
+  ].join('');
 
   const hist = s.history.slice(0, 40).map((h) => `<div class="item"><time title="${esc(new Date(h.time).toLocaleString('de-DE'))}">${rel(h.time)}</time>
       <span>${TYPE_ICON[h.type] ?? ''}</span><span><b>${esc(h.repo)}</b> ${esc(h.text)} ${h.url ? `<a href="${esc(h.url)}" target="_blank">↗</a>` : ''}</span></div>`).join('')
@@ -224,11 +312,12 @@ function renderMain(s: Status): string {
       <div class="tile"><b class="medium">${cnt('medium') + cnt('low')}</b><span>Mittel / Niedrig</span></div>
       <div class="tile"><b class="success">${prs.filter((p) => p.ci === 'success').length}</b><span>PRs grün</span></div>
       <div class="tile"><b class="failure">${prs.filter((p) => p.ci === 'failure').length}</b><span>PRs rot</span></div>
-      <div class="tile"><b class="pending">${prs.filter((p) => p.ci === 'pending').length + (s.running ? 1 : 0) + s.queue.length}</b><span>In Arbeit</span></div>
+      <div class="tile"><b class="pending">${prs.filter((p) => p.ci === 'pending').length + (s.running ? 1 : 0) + s.queue.length + (s.assessRunning ? 1 : 0) + s.assessQueue.length}</b><span>In Arbeit</span></div>
       <div class="tile"><b>${s.manual.length}</b><span>Braucht dich</span></div>
     </div>
     ${work}
-    ${manual ? `<h2>Braucht deine Prüfung</h2>${manual}` : ''}
+    ${manual ? `<div class="row head"><h2>Braucht deine Prüfung</h2>
+        ${unassessed ? `<button class="sm" data-a="assess-all">🔍 Alle bewerten (${unassessed})</button>` : ''}</div>${manual}` : ''}
     <div class="row head"><h2>Repositories</h2>
       <div class="row filter">
         ${disabled.length ? `<button class="sm" data-a="enable-all">Dependabot in ${disabled.length} Repo(s) aktivieren</button>` : ''}
@@ -347,6 +436,31 @@ async function onClick(ev: Event) {
       el.setAttribute('disabled', '');
       const r = await call('POST', '/enable-dependabot', a === 'enable' ? { repo: d.repo } : {});
       if (r?.ok) flash(`Dependabot aktiviert (${r.count} Repo(s))`);
+      await refresh();
+      break;
+    }
+    case 'assess': {
+      el.setAttribute('disabled', '');
+      if ((await call('POST', '/assess', { key: d.key }))?.ok) flash('KI-Bewertung eingeplant');
+      await refresh();
+      break;
+    }
+    case 'assess-all': {
+      el.setAttribute('disabled', '');
+      const r = await call('POST', '/assess', { all: true });
+      if (r?.ok) flash(`${r.count} Bewertung(en) eingeplant`);
+      await refresh();
+      break;
+    }
+    case 'why':
+      openAssess.has(d.key!) ? openAssess.delete(d.key!) : openAssess.add(d.key!);
+      render();
+      break;
+    case 'act': {
+      if (d.confirm && !window.confirm(d.confirm)) break;
+      el.setAttribute('disabled', '');
+      const r = await call('POST', '/act', { key: d.key, action: d.act });
+      if (r?.ok) flash(r.message ?? 'Erledigt');
       await refresh();
       break;
     }
