@@ -161,6 +161,8 @@ interface TrackEntry {
   assessment?: Assessment;
   /** Vom Benutzer freigegeben: mergen, sobald CI grün ist (oder keine CI existiert) */
   approvedMerge?: boolean;
+  /** Alert: Fix gemergt bzw. laut Claude schon im Code – warten, bis GitHub den Alert schließt */
+  fixedClaimAt?: string;
 }
 
 interface State {
@@ -569,6 +571,7 @@ async function tryMerge(repo: RepoInfo, pr: PrInfo): Promise<string | null> {
     '--match-head-commit', pr.headSha, '--delete-branch']);
   if (r.code === 0) {
     log('merge', repo.name, `PR #${pr.number} gemergt: ${pr.title}`, pr.url);
+    noteFixMerged(repo, pr);
     repo.prs = repo.prs.filter((p) => p.number !== pr.number);
     if (config.localCheck) void checkLocalClones(repo.fullName);
     return null;
@@ -576,6 +579,42 @@ async function tryMerge(repo: RepoInfo, pr: PrInfo): Promise<string | null> {
   const err = (r.stderr || r.stdout).trim().slice(0, 200);
   log('error', repo.name, `Merge von PR #${pr.number} fehlgeschlagen: ${err}`, pr.url);
   return err || 'Merge fehlgeschlagen';
+}
+
+const FIXED_WAIT_H = 24;
+
+/** Merkt sich nach dem Merge eines Fix-PRs die betroffenen Alerts, damit kein neuer Claude-Auftrag startet, bis GitHub sie schließt. */
+function noteFixMerged(repo: RepoInfo, pr: PrInfo): void {
+  const now = new Date().toISOString();
+  for (const a of repo.alerts) {
+    const covers = pr.branch === `${CLAUDE_BRANCH_PREFIX}${slug(a.pkg)}` ||
+      (pr.kind === 'dependabot' && (pr.title.includes(` ${a.pkg} `) || pr.branch.includes(`/${a.pkg}-`) || pr.branch.includes(`/${slug(a.pkg)}-`)));
+    if (covers) (state.track[`${repo.fullName}:alert:${a.ecosystem}:${a.pkg}`] ??= { attempts: 0 }).fixedClaimAt = now;
+  }
+  saveState();
+  // Dependabot schließt Alerts meist innerhalb von 1–2 Minuten nach dem Merge
+  setTimeout(() => void quickSync(), 90_000);
+}
+
+/** Liest die offenen Alerts eines Repos neu und entfernt geschlossene (behoben/verworfen) aus der Anzeige. */
+async function refreshAlerts(repo: RepoInfo): Promise<number> {
+  if (!repo.alerts.length) return 0;
+  const r = await gh(['api', '--paginate', `repos/${repo.fullName}/dependabot/alerts?state=open&per_page=100`, '--jq', '.[].number']);
+  if (r.code !== 0) return 0; // im Zweifel nichts entfernen
+  const open = new Set(r.stdout.split('\n').map((x) => x.trim()).filter(Boolean).map(Number));
+  const gone = repo.alerts.filter((a) => !open.has(a.number));
+  if (!gone.length) return 0;
+  repo.alerts = repo.alerts.filter((a) => open.has(a.number));
+  const groups = new Map<string, AlertInfo[]>();
+  for (const a of gone) groups.set(`${a.ecosystem}:${a.pkg}`, [...(groups.get(`${a.ecosystem}:${a.pkg}`) ?? []), a]);
+  for (const [g, list] of groups) {
+    const key = `${repo.fullName}:alert:${g}`;
+    const rest = repo.alerts.filter((a) => `${a.ecosystem}:${a.pkg}` === g).length;
+    if (!rest && !isQueued(key)) delete state.track[key];
+    log('info', repo.name, `✓ ${list[0].pkg}: ${list.length} Alert(s) auf GitHub geschlossen${rest ? `, ${rest} noch offen` : ''}`, list[0].url);
+  }
+  saveState();
+  return gone.length;
 }
 
 async function processScan(): Promise<void> {
@@ -654,6 +693,11 @@ async function processScan(): Promise<void> {
       const t = (state.track[key] ??= { attempts: 0 });
       const oldestH = Math.max(...alerts.map((a) => (Date.now() - Date.parse(a.createdAt)) / 3_600_000));
       const url = alerts[0].url;
+      if (t.fixedClaimAt) {
+        if ((Date.now() - Date.parse(t.fixedClaimAt)) / 3_600_000 < FIXED_WAIT_H) continue; // GitHub Zeit lassen
+        await markManual(repo, key, `${pkg}: Der Fix ist gemergt bzw. laut Claude schon im Code, GitHub führt den Alert aber seit über ${FIXED_WAIT_H} Std weiter offen – bitte prüfen (KI-Bewertung) oder verwerfen.`, url);
+        continue;
+      }
       if (alerts.every((a) => !a.patched)) {
         await markManual(repo, key, `${pkg}: Sicherheitslücke ohne verfügbare Fix-Version (${alerts[0].summary})`, url);
         continue;
@@ -948,7 +992,17 @@ async function executeJob(job: Job): Promise<void> {
       t.lastSha = undefined; // nach dem Rerun erneut bewerten
       log('info', repoName, `Claude fand keinen Code-Fehler in PR #${job.pr.number} – fehlgeschlagene CI-Jobs neu gestartet. ${result.summary.split('\n')[0]}`, job.pr.url);
     } else {
-      log('info', repoName, `Claude: keine Änderung nötig für ${pkg}. ${result.summary.split('\n')[0]}`, job.alerts?.[0]?.url);
+      // Claude sagt „schon behoben“ → GitHub sofort neu fragen statt den Alert weiter anzuzeigen
+      const repo = repos.find((r) => r.fullName === job.repo);
+      if (repo) await refreshAlerts(repo);
+      const eco = job.alerts?.[0]?.ecosystem;
+      const stillOpen = repo?.alerts.some((a) => a.ecosystem === eco && a.pkg === pkg);
+      if (stillOpen) {
+        t.fixedClaimAt = new Date().toISOString();
+        log('info', repoName, `${pkg}: laut Claude im Code bereits behoben – GitHub führt den Alert noch; wird bis zu ${FIXED_WAIT_H} Std beobachtet. ${result.summary.split('\n')[0]}`, job.alerts?.[0]?.url);
+      } else {
+        log('info', repoName, `${pkg}: bereits behoben – GitHub hat den Alert inzwischen geschlossen.`, job.alerts?.[0]?.url);
+      }
     }
     saveState();
     return;
@@ -1239,6 +1293,7 @@ async function act(key: string, action: string): Promise<{ ok: boolean; message?
   }
 
   if (action === 'fix') {
+    delete t.fixedClaimAt;
     await clearManual(repo, key, pr);
     if (pr) {
       t.approvedMerge = true;
@@ -1378,7 +1433,7 @@ let quickSyncing = false;
 let lastQuickSync = 0;
 const QUICK_SYNC_MS = 3 * 60_000;
 
-/** Entfernt PRs, die außerhalb (z. B. direkt auf GitHub) gemergt oder geschlossen wurden – ohne vollen Scan. */
+/** Entfernt PRs und Alerts, die inzwischen gemergt/geschlossen bzw. behoben wurden – ohne vollen Scan. */
 async function quickSync(): Promise<number> {
   if (quickSyncing || scanning) return 0;
   quickSyncing = true;
@@ -1399,6 +1454,7 @@ async function quickSync(): Promise<number> {
         let st = '';
         try { st = (await ghJson<any>(['pr', 'view', String(pr.number), '-R', repo.fullName, '--json', 'state']))?.state ?? ''; } catch { /* unklar */ }
         if (st !== 'MERGED' && st !== 'CLOSED') continue; // nur bei eindeutigem Zustand entfernen
+        if (st === 'MERGED') noteFixMerged(repo, pr);
         repo.prs = repo.prs.filter((p) => p.number !== pr.number);
         delete state.track[key];
         removed++;
@@ -1407,6 +1463,7 @@ async function quickSync(): Promise<number> {
         if (st === 'MERGED' && config.localCheck) void checkLocalClones(repo.fullName);
       }
     }
+    for (const repo of repos.filter((r) => r.alerts.length)) removed += await refreshAlerts(repo);
     saveState();
   } finally {
     quickSyncing = false;
@@ -1467,6 +1524,7 @@ function statusPayload() {
     running: runningJob,
     queue: queue.map((j) => ({ key: j.key, repo: j.repo, title: j.title, kind: j.kind })),
     assessRunning: runningAssess,
+    waitingAlerts: Object.entries(state.track).filter(([k, t]) => k.includes(':alert:') && t.fixedClaimAt).map(([k, t]) => ({ key: k, since: t.fixedClaimAt })),
     assessQueue: assessQueue.map((j) => ({ key: j.key, repo: j.repo, title: j.title })),
     repos,
     history: state.history.slice(0, 100),
@@ -1568,6 +1626,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       const alerts = repo.alerts.filter((a) => a.pkg === body.pkg);
       if (!alerts.length) return send({ ok: false, error: 'Alert nicht gefunden.' });
       const key = `${repo.fullName}:alert:${alerts[0].ecosystem}:${alerts[0].pkg}`;
+      if (state.track[key]) delete state.track[key].fixedClaimAt;
       enqueue({ key, kind: 'alert', repo: repo.fullName, defaultBranch: repo.defaultBranch, title: `Sicherheitsupdate ${body.pkg}`, alerts, forced: true });
     }
     return send({ ok: true });

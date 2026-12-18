@@ -15,6 +15,8 @@ Ein Tab in CloudCLI UI (claudecodeui), der alle GitHub-Repos eines Kontos auf Si
 | Nach X Fehlversuchen / kein Fix verfügbar / keine CI | Label `manuelle-pruefung` und Kommentar am PR, Eintrag unter „Braucht deine Prüfung“, Pushover-Nachricht |
 | Täglich zur eingestellten Uhrzeit | Pushover-Zusammenfassung |
 | PR wurde außerhalb gemergt/geschlossen (z. B. direkt auf GitHub) | verschwindet innerhalb von 3 Minuten aus der Liste, beim Öffnen des Tabs sofort; die lokale Kopie wird neu geprüft |
+| Alert wurde auf GitHub geschlossen (behoben/verworfen) | verschwindet ebenfalls innerhalb von 3 Minuten, nach einem Merge nach etwa 90 Sekunden |
+| Fix gemergt oder Claude meldet „im Code bereits behoben“, GitHub führt den Alert aber noch | Anzeige „✓ behoben, wartet auf GitHub“, kein neuer Claude-Auftrag; erst wenn der Alert nach 24 Std noch offen ist, landet er unter „Braucht deine Prüfung“ |
 
 Beim **ersten Scan** wird nur bestandsaufgenommen, ohne zu mergen und ohne Claude zu starten. Die Automatik beginnt ab dem zweiten Scan, also nach dem ersten Intervall oder wenn du „Jetzt prüfen“ klickst.
 

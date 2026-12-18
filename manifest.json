@@ -1,7 +1,7 @@
 {
   "name": "dependency-waechter",
   "displayName": "Dependency-Wächter",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Überwacht Dependabot-Sicherheitsalerts aller GitHub-Repos, mergt grüne Updates, lässt Claude Code fehlgeschlagene Updates reparieren und meldet per Pushover.",
   "author": "Daniel Witka",
   "icon": "icon.svg",

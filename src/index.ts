@@ -16,6 +16,7 @@ interface Status {
   queue: { key: string; repo: string; title: string; kind: string }[];
   assessRunning: { key: string; repo: string; title: string; startedAt: string } | null;
   assessQueue: { key: string; repo: string; title: string }[];
+  waitingAlerts: { key: string; since: string }[];
   repos: any[];
   history: { time: string; type: string; repo: string; text: string; url?: string }[];
   manual: Manual[];
@@ -236,10 +237,12 @@ function renderRepoDetail(r: any, s: Status): string {
   for (const a of r.alerts) groups.set(a.pkg, [...(groups.get(a.pkg) ?? []), a]);
   const alerts = [...groups.entries()].map(([pkg, list]) => {
     const key = `${r.fullName}:alert:${list[0].ecosystem}:${pkg}`;
+    const waiting = s.waitingAlerts?.find((w) => w.key === key);
     return `<div class="item">${sevBadges(list)}<b>${esc(pkg)}</b><span class="mu">${esc(list[0].ecosystem)} · ${esc(list[0].manifest)}</span>
       ${list.map((a) => `<a href="${esc(a.url)}" target="_blank" title="${esc(a.summary)}">${esc(a.ghsa || '#' + a.number)}</a>`).join(' ')}
       <span class="mu">${list[0].patched ? `Fix: ${esc(list[0].patched)}` : 'kein Fix verfügbar'}</span>
       ${busy(key) ? '<span class="badge pending">Claude arbeitet…</span>'
+        : waiting ? `<span class="badge success" title="Fix gemergt bzw. laut Claude bereits im Code – Dependabot hat den Alert noch nicht geschlossen">✓ behoben, wartet auf GitHub (${rel(waiting.since)})</span>`
         : list[0].patched ? `<button class="sm" data-a="fix-alert" data-repo="${esc(r.fullName)}" data-pkg="${esc(pkg)}">Claude beheben lassen</button>` : ''}
     </div>`;
   }).join('') || '<div class="mu">Keine offenen Alerts.</div>';
