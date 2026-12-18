@@ -50,8 +50,11 @@ interface Config {
   localCheck: boolean;
   /** Suchordner für lokale Klone, durch Komma getrennt (je 2 Ebenen tief) */
   localRoots: string;
-  /** Claude-Chats der Wächter-Läufe nach Abschluss löschen */
-  deleteChats: boolean;
+  /**
+   * Claude-Chats der Wächter-Läufe behalten (dann erscheinen die Arbeitsordner als Projekte „rde-master__…“ in CloudCLI).
+   * Standard: aus – Claude speichert keine Sitzung (--no-session-persistence), CloudCLI legt kein Projekt an.
+   */
+  keepChats: boolean;
 }
 
 interface LocalClone {
@@ -210,7 +213,7 @@ const DEFAULT_CONFIG: Config = {
   dailySummaryHour: 8,
   localCheck: true,
   localRoots: os.homedir(),
-  deleteChats: true,
+  keepChats: false,
 };
 
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -905,7 +908,7 @@ function deleteChat(sessionId: string, cwd: string): void {
 function cleanupOldChats(): number {
   const work = path.resolve(config.workDir);
   // Sicherheitsnetz: nur aufräumen, wenn der Arbeitsordner der eigene Datenordner ist
-  if (!config.deleteChats || !(work + path.sep).startsWith(path.resolve(DATA_DIR) + path.sep)) return 0;
+  if (config.keepChats || !(work + path.sep).startsWith(path.resolve(DATA_DIR) + path.sep)) return 0;
   const prefix = encodeProjectDir(work) + '-';
   const projects = path.join(CLAUDE_DIR, 'projects');
   let removed = 0;
@@ -931,14 +934,21 @@ function cleanupOldChats(): number {
 async function claudeCall(prompt: string, cwd: string, extraArgs: string[], maxTurns: number, timeoutMin: number):
   Promise<{ ok: boolean; text: string; structured: any; stderr: string; cost?: number }> {
   const sessionId = randomUUID();
-  const args = ['-p', prompt, '--output-format', 'json', '--max-turns', String(maxTurns), '--session-id', sessionId, ...extraArgs];
+  const args = ['-p', prompt, '--output-format', 'json', '--max-turns', String(maxTurns), ...extraArgs];
+  // Ohne Sitzungsdatei sieht CloudCLI den Arbeitsordner nicht und legt kein Projekt „rde-master__…“ an
+  args.push(...(config.keepChats ? ['--session-id', sessionId] : ['--no-session-persistence']));
   if (config.claudeModel) args.push('--model', config.claudeModel);
   let r: RunResult;
   try {
     r = await run(config.claudeBin, args, { cwd, timeoutMs: timeoutMin * 60_000 });
   } finally {
-    // abgeschlossener Chat soll nicht in CloudCLI liegen bleiben
-    if (config.deleteChats) { try { deleteChat(sessionId, cwd); } catch { /* egal */ } }
+    if (!config.keepChats) {
+      // Reste aufräumen: evtl. doch geschriebene Sitzung und leerer Projektordner (Claude legt ihn trotzdem an)
+      try {
+        deleteChat(sessionId, cwd);
+        removeProjectIfEmpty(path.join(CLAUDE_DIR, 'projects', encodeProjectDir(cwd)));
+      } catch { /* egal */ }
+    }
   }
   let text = '';
   let structured: any = null;
@@ -1637,7 +1647,7 @@ function readBody(req: http.IncomingMessage): Promise<any> {
 
 const NUM_KEYS: (keyof Config)[] = ['scanIntervalMin', 'alertGraceHours', 'maxAttempts', 'maxTurns', 'claudeTimeoutMin', 'dailySummaryHour'];
 const BOOL_KEYS: (keyof Config)[] = ['includeForks', 'autoMergeDependabot', 'autoMergeClaude', 'autoFixPRs', 'autoFixAlerts',
-  'notifyNewAlert', 'notifyClaudeFixed', 'notifyManual', 'notifyDailySummary', 'localCheck', 'deleteChats'];
+  'notifyNewAlert', 'notifyClaudeFixed', 'notifyManual', 'notifyDailySummary', 'localCheck', 'keepChats'];
 const STR_KEYS: (keyof Config)[] = ['owner', 'claudeModel', 'claudeBin', 'ghBin', 'workDir', 'localRoots'];
 
 function applyConfig(body: any): void {

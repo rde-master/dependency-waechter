@@ -552,7 +552,7 @@ function renderSettings(c: any): string {
     ${num('alertGraceHours', 'Alerts: Dependabot Vorlauf (Std)')}${num('maxAttempts', 'Max. Versuche pro PR/Alert')}
     ${num('maxTurns', 'Max. Turns pro Lauf', 5)}${num('claudeTimeoutMin', 'Timeout pro Lauf (Min)', 5)}
     ${txt('claudeModel', 'Modell', 'Standard')}${txt('claudeBin', 'Pfad zu claude')}${txt('ghBin', 'Pfad zu gh')}${txt('workDir', 'Arbeitsordner')}
-    ${chk('deleteChats', 'Claude-Chats nach Abschluss löschen')}
+    ${chk('keepChats', 'Chats der Läufe behalten (erscheinen als Projekte „rde-master__…“)')}
     <h3>Lokale Kopien auf dem Server</h3>
     ${chk('localCheck', 'Mit GitHub vergleichen und anzeigen')}${txt('localRoots', 'Suchordner (Komma-getrennt)', '/root')}
     <h3>Pushover</h3>

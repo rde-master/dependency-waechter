@@ -74,7 +74,7 @@ Manuell geht es auch: den Ordner nach `~/.claude-code-ui/plugins/dependency-waec
 ## Daten
 
 - Einstellungen und Zustand: `~/.local/share/dependency-waechter/` (`config.json` mit Rechten 600, `state.json`)
-- Arbeitskopien für Claude: `~/.local/share/dependency-waechter/work/`. Während ein Lauf arbeitet, erscheint sein Chat als Projekt in CloudCLI. Ist der Lauf abgeschlossen, löscht der Wächter den Chat samt leerem Projektordner. Beim Start räumt er außerdem Chats früherer Läufe auf, aber nur Projektordner unterhalb seines eigenen Arbeitsordners. Abschalten lässt sich das unter *Einstellungen → Claude-Chats nach Abschluss löschen*. Das Ergebnis jedes Laufs steht weiterhin im Verlauf und als Kommentar im PR.
+- Arbeitskopien für Claude: `~/.local/share/dependency-waechter/work/`. Die Claude-Läufe des Wächters speichern keinen Chat (`--no-session-persistence`). Deshalb erscheinen die Arbeitsordner nicht als Projekte „rde-master__…“ in CloudCLI. Das Ergebnis jedes Laufs steht im Verlauf und als Kommentar im PR. Leere Projektordner, die Claude trotzdem anlegt, entfernt der Wächter nach dem Lauf, ebenso beim Start alte Chats früherer Versionen. Wer die Chats sehen möchte, schaltet *Einstellungen → Chats der Läufe behalten* ein. Dann erscheinen die Projekte wieder in CloudCLI und bleiben dort.
 
 ## Sicherheitsrahmen für Claude
 
