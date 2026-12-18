@@ -22,6 +22,8 @@ Beim **ersten Scan** wird nur bestandsaufgenommen, ohne zu mergen und ohne Claud
 
 Im Dashboard siehst du Kacheln (Alerts nach Schweregrad, PR-Status, laufende Claude-Aufträge), die Liste „Braucht deine Prüfung“, eine Tabelle aller Repos mit aufklappbaren Details sowie den Verlauf. Jeder PR in der Repo-Liste hat einen Knopf **Mergen**. Bei roter CI heißt er „Trotzdem mergen“ und fragt vorher nach. Bei Konflikten heißt er „Konflikte lösen & mergen“: Claude löst die Konflikte, danach wird bei grüner CI gemergt. Dazu kommen die Knöpfe „Claude reparieren lassen“ und „Automatik freigeben“. Repos, in denen Dependabot ausgeschaltet ist, lassen sich per Knopf aktivieren.
 
+Fährst du mit der Maus über einen Knopf (oder springst mit der Tab-Taste darauf), erklärt ein kurzes Pop-up, was der Knopf genau tut.
+
 ## Prüffälle: KI-Bewertung und Ausführen per Klick
 
 Unter „Braucht deine Prüfung“ hat jeder Fall den Knopf **🔍 KI bewerten**, und mit **Alle bewerten** bewertest du alle offenen Fälle auf einmal. Claude untersucht den Fall nur lesend, ohne Dateien zu ändern. Grundlage sind der Diff ohne Lockfiles, die PR-Beschreibung mit den Release-Notes, das CI-Log, frühere Versuche und Kommentare sowie der Scope des Alerts (Laufzeit oder Entwicklung). Bei Bedarf liest Claude auch Changelogs im Web. Das Ergebnis:

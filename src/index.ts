@@ -106,6 +106,9 @@ const CSS = `
 .dw .why{white-space:pre-line;margin:6px 0;padding:6px 10px;border-left:3px solid var(--bd)}
 .dw .why b{display:block;margin-top:4px}
 .dw .v-MERGEN{color:var(--ok)}.dw .v-LOESEN{color:var(--ac)}.dw .v-VERWERFEN{color:var(--med)}.dw .v-MANUELL{color:var(--bad)}
+.dw .dw-tip{position:fixed;z-index:1000;display:none;max-width:340px;padding:8px 10px;border-radius:6px;font-size:12px;line-height:1.45;
+  background:#1f2030;color:#f1f1f6;box-shadow:0 4px 16px rgba(0,0,0,.25);pointer-events:none;white-space:normal}
+.dw.dark .dw-tip{background:#e9e9f1;color:#15151c}
 .dw .r-niedrig{color:var(--ok)}.dw .r-mittel{color:var(--pend)}.dw .r-hoch{color:var(--bad)}
 `;
 
@@ -454,6 +457,108 @@ function readForm(): Record<string, unknown> {
   return out;
 }
 
+// ── Erklärungen zu den Knöpfen (Pop-up beim Darüberfahren) ─────────────
+
+const MERGE_TIPS: Record<string, string> = {
+  'Mergen': 'Mergt den PR sofort auf GitHub (Merge-Methode aus den Einstellungen, der Branch wird danach gelöscht). '
+    + 'Abgesichert: Hat sich der PR seit dem letzten Scan geändert, wird nicht gemergt.',
+  'Jetzt mergen': 'Mergt den PR sofort auf GitHub (Merge-Methode aus den Einstellungen, der Branch wird danach gelöscht). '
+    + 'Abgesichert: Hat sich der PR seit dem letzten Scan geändert, wird nicht gemergt.',
+  'Mergen, sobald CI grün': 'Gibt den Merge frei, mergt aber noch nicht sofort: Sobald die CI grün ist (oder es keine CI gibt) '
+    + 'und GitHub den PR als mergebar meldet, mergt der Wächter automatisch. Wird die CI rot, wird nicht gemergt.',
+  'Trotzdem mergen': 'Mergt den PR jetzt, obwohl die CI rot ist – du übernimmst die Verantwortung. '
+    + 'Branch-Regeln auf GitHub können den Merge trotzdem verhindern. Es kommt vorher eine Rückfrage.',
+  'Konflikte lösen & mergen': 'Claude mergt den Standard-Branch in den PR-Branch, löst die Konflikte (Lockfiles werden neu aufgelöst), '
+    + 'baut und testet lokal; der Wächter committet und pusht. Danach wird automatisch gemergt, sobald die CI grün ist. '
+    + 'Es kommt vorher eine Rückfrage.',
+};
+
+const ASSESS_TIP = 'Claude untersucht diesen Fall nur lesend – Diff, Changelog, CI-Log und wie das Paket im Code genutzt wird – '
+  + 'und empfiehlt „Mergen“, „Lösen lassen“, „Alert verwerfen“ oder „Manuell entscheiden“, mit Risiko und Begründung. '
+  + 'Dabei wird nichts geändert, gemergt oder gepusht. Danach kannst du die Empfehlung mit einem Klick ausführen.';
+
+const TIPS: Record<string, string> = {
+  scan: 'Startet sofort einen vollständigen Scan aller Repos: Alerts, Update-PRs und CI-Status werden neu eingelesen, '
+    + 'grüne PRs gemergt und nötige Claude-Aufträge eingeplant – genau wie der automatische Scan, nur jetzt. '
+    + 'Beim allerersten Scan wird nur bestandsaufgenommen.',
+  settings: 'Öffnet bzw. schließt die Einstellungen (GitHub-Konto, Automatik, Claude, Pushover, lokale Kopien). '
+    + 'Änderungen gelten erst nach „Speichern“.',
+  'assess-all': 'Lässt die KI alle offenen Prüffälle ohne (gültige) Bewertung nacheinander bewerten. '
+    + 'Claude liest dabei nur – es wird nichts geändert, gemergt oder gepusht.',
+  assess: ASSESS_TIP,
+  release: 'Hebt die Sperre „manuelle Prüfung“ auf: Das Label am PR wird entfernt, Versuchszähler und KI-Bewertung werden zurückgesetzt '
+    + 'und ein Scan startet. Danach behandelt der Wächter den Fall wieder automatisch (mergen bei grüner CI, Claude-Reparaturen).',
+  why: 'Zeigt oder verbirgt die ausführliche Begründung der KI und den Plan, den Claude beim „Lösen lassen“ als Anleitung bekommt.',
+  'fix-pr': 'Plant sofort einen Claude-Auftrag für diesen PR: Bei roter CI wird der Code an die neue Version angepasst, bei Konflikten '
+    + 'werden diese gelöst, sonst wird lokal gebaut und getestet. Commit und Push übernimmt der Wächter. '
+    + 'Gemergt wird danach nur nach den normalen Regeln (grüne CI + Automatik in den Einstellungen).',
+  'fix-alert': 'Plant sofort einen Claude-Auftrag: Die Abhängigkeit wird auf eine gepatchte Version angehoben (ggf. über das Elternpaket '
+    + 'oder overrides), das Lockfile neu aufgelöst, gebaut und getestet. Danach legt der Wächter einen PR an.',
+  enable: 'Schaltet auf GitHub für dieses Repo die Dependabot-Sicherheitswarnungen und die automatischen Security-Update-PRs ein.',
+  'enable-all': 'Schaltet auf GitHub in allen Repos, in denen es noch aus ist, die Dependabot-Sicherheitswarnungen und die '
+    + 'automatischen Security-Update-PRs ein.',
+  'local-check': 'Sucht die lokalen Klone deiner Repos auf dem Server, führt dort „git fetch“ aus und vergleicht sie mit GitHub '
+    + '(hinter/voraus, geänderte Dateien, Branch). Es werden keine Dateien verändert.',
+  'local-pull': 'Holt die neuen Commits von GitHub in diese lokale Kopie (git merge --ff-only). Geht nur ohne lokale Änderungen und '
+    + 'ohne eigene Commits – dabei kann nichts verloren gehen.',
+  'cancel-queue': 'Entfernt alle wartenden Claude-Reparaturen und KI-Bewertungen aus den Warteschlangen. '
+    + 'Ein gerade laufender Auftrag wird nicht abgebrochen.',
+  'filter:all': 'Zeigt alle Repos in der Liste.',
+  'filter:problems': 'Zeigt nur Repos mit Handlungsbedarf: offene Alerts, nicht grüne PRs, Scan-Fehler, ausgeschaltetes Dependabot '
+    + 'oder eine lokale Kopie, die hinter GitHub liegt.',
+  save: 'Speichert die Einstellungen. Pushover-Schlüssel werden nur überschrieben, wenn du ein Feld neu ausfüllst.',
+  'test-pushover': 'Speichert die Einstellungen und schickt eine Test-Nachricht mit der aktuellen Zusammenfassung an Pushover.',
+  'act:fix:pr': 'Claude bekommt den Auftrag, diesen PR zu reparieren (CI-Fehler beheben, Konflikte lösen oder lokal bauen und testen) – '
+    + 'mit dem Plan aus der KI-Bewertung als Anleitung. Die manuelle Sperre wird aufgehoben; nach Erfolg wird automatisch gemergt, '
+    + 'sobald die CI grün ist.',
+  'act:fix:alert': 'Claude bekommt den Auftrag, die Lücke zu beheben (Version anheben, Elternpaket aktualisieren, overrides setzen oder '
+    + 'das Paket ersetzen/entfernen) – mit dem Plan aus der KI-Bewertung. Es entsteht ein PR, der bei grüner CI automatisch gemergt wird.',
+  'act:dismiss': 'Schließt die Alerts dieses Pakets auf GitHub als „verworfen“ – mit dem Grund und der Kurzfassung aus der KI-Bewertung. '
+    + 'Die Lücke bleibt im Code; nur sinnvoll, wenn sie das Projekt nachweislich nicht betrifft.',
+};
+
+function tipFor(el: HTMLElement): string {
+  const d = el.dataset;
+  if (d.tip) return d.tip;
+  if (d.a === 'filter') return TIPS[`filter:${d.v}`] ?? '';
+  if (d.a === 'act') {
+    if (d.act === 'merge') return MERGE_TIPS[(el.textContent ?? '').replace('✓', '').trim()] ?? MERGE_TIPS['Mergen'];
+    if (d.act === 'fix') return TIPS[(d.key ?? '').includes(':alert:') ? 'act:fix:alert' : 'act:fix:pr'];
+    return TIPS[`act:${d.act}`] ?? '';
+  }
+  return TIPS[d.a ?? ''] ?? '';
+}
+
+let tipEl: HTMLElement | null = null;
+let tipTimer: ReturnType<typeof setTimeout> | null = null;
+
+function hideTip() {
+  if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
+  if (tipEl) tipEl.style.display = 'none';
+}
+
+function showTip(btn: HTMLElement) {
+  const text = tipFor(btn);
+  if (!text || !tipEl) return hideTip();
+  if (tipTimer) clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => {
+    if (!tipEl || !btn.isConnected) return;
+    tipEl.textContent = text;
+    tipEl.style.display = 'block';
+    const b = btn.getBoundingClientRect();
+    const t = tipEl.getBoundingClientRect();
+    const left = Math.max(8, Math.min(b.left + b.width / 2 - t.width / 2, window.innerWidth - t.width - 8));
+    const below = b.bottom + 8 + t.height <= window.innerHeight;
+    tipEl.style.left = `${left}px`;
+    tipEl.style.top = `${below ? b.bottom + 8 : Math.max(8, b.top - t.height - 8)}px`;
+  }, 350);
+}
+
+function onTipOver(ev: Event) {
+  const btn = (ev.target as HTMLElement).closest?.('button') as HTMLElement | null;
+  if (btn) showTip(btn); else hideTip();
+}
+
 async function onClick(ev: Event) {
   const el = (ev.target as HTMLElement).closest('[data-a]') as HTMLElement | null;
   if (!el) return;
@@ -557,9 +662,15 @@ async function onClick(ev: Event) {
 
 export function mount(container: HTMLElement, pluginApi: PluginAPI): void {
   api = pluginApi;
-  container.innerHTML = `<div class="dw ${api.context.theme === 'dark' ? 'dark' : ''}"><style>${CSS}</style><div class="dw-main"></div></div>`;
+  container.innerHTML = `<div class="dw ${api.context.theme === 'dark' ? 'dark' : ''}"><style>${CSS}</style><div class="dw-main"></div><div class="dw-tip" role="tooltip"></div></div>`;
   root = container.querySelector('.dw') as HTMLElement;
-  root.addEventListener('click', onClick);
+  tipEl = root.querySelector('.dw-tip');
+  root.addEventListener('click', (ev) => { hideTip(); void onClick(ev); });
+  root.addEventListener('mouseover', onTipOver);
+  root.addEventListener('focusin', onTipOver);
+  root.addEventListener('mouseleave', hideTip);
+  root.addEventListener('focusout', hideTip);
+  root.addEventListener('scroll', hideTip, { passive: true });
   unsubCtx = api.onContextChange((ctx) => root?.classList.toggle('dark', ctx.theme === 'dark'));
   render();
   void refresh();
@@ -571,6 +682,8 @@ export function mount(container: HTMLElement, pluginApi: PluginAPI): void {
 export function unmount(container: HTMLElement): void {
   if (timer) clearInterval(timer);
   unsubCtx?.();
+  hideTip();
+  tipEl = null;
   root = null;
   last = null;
   container.innerHTML = '';
