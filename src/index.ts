@@ -51,6 +51,21 @@ const DISMISS_LABEL: Record<string, string> = {
 const AI_ICON = '<svg class="ai-ic" viewBox="0 0 16 16" role="img" aria-label="KI"><path d="M8 0l1.7 5.1L15 6.9l-5.3 1.8L8 14l-1.7-5.3L1 6.9l5.3-1.8z"/><path d="M13.5 10.5l.6 1.8 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6z"/></svg>';
 /** Beschriftung eines Knopfs; mit KI-Symbol, wenn Claude dabei arbeitet */
 const btnLabel = (text: string, ai: boolean) => `${ai ? AI_ICON : ''}${esc(text)}`;
+/** Animationsphase an die Uhr koppeln, damit das Neuzeichnen (alle 10 s) nicht ruckelt */
+const phase = (periodMs: number) => `--ph:-${Date.now() % periodMs}ms`;
+/** Animierte Sanduhr */
+const HG = () => `<span class="hg" style="${phase(2400)}" aria-hidden="true">⏳</span>`;
+/** Animiertes „Claude arbeitet“-Abzeichen */
+const working = (text: string) =>
+  `<span class="badge work">${AI_ICON.replace('class="ai-ic"', `class="ai-ic pulse" style="${phase(1400)}"`)}${esc(text)}<span class="dots"></span></span>`;
+/** Was Claude gerade für ein Repo tut (läuft / wartet) */
+function repoActivity(fullName: string, s: Status): { text: string; running: boolean } | null {
+  if (s.running?.repo === fullName) return { text: `Claude repariert: ${s.running.title}`, running: true };
+  if (s.assessRunning?.repo === fullName) return { text: `KI bewertet: ${s.assessRunning.title}`, running: true };
+  const q = s.queue.filter((j) => j.repo === fullName).length + s.assessQueue.filter((j) => j.repo === fullName).length;
+  return q ? { text: `${q} Auftrag/Aufträge in Warteschlange`, running: false } : null;
+}
+
 /** Arbeitet Claude bei dieser Aktion? (Lösen/Beheben, Konflikte lösen) */
 const actUsesAi = (act: string, label: string) => act === 'fix' || (act === 'merge' && label.startsWith('Konflikte'));
 
@@ -107,6 +122,22 @@ const CSS = `
 .dw.dark .dw-tip{background:#e9e9f1;color:#15151c}
 .dw .small{font-size:12px}
 .dw .ai-ic{width:12px;height:12px;fill:currentColor;vertical-align:-2px;margin-right:5px;flex:none}
+/* Animationen; --ph koppelt die Phase an die Uhr, damit das Neuzeichnen nicht ruckelt */
+.dw .hg{display:inline-block;animation:dw-flip 2.4s ease-in-out infinite;animation-delay:var(--ph,0s)}
+@keyframes dw-flip{0%,35%{transform:rotate(0)}50%,85%{transform:rotate(180deg)}100%{transform:rotate(360deg)}}
+.dw .ai-ic.pulse{animation:dw-pulse 1.4s ease-in-out infinite;animation-delay:var(--ph,0s);transform-origin:center}
+@keyframes dw-pulse{0%,100%{opacity:.55;transform:scale(.85)}50%{opacity:1;transform:scale(1.15)}}
+.dw .badge.work{color:var(--ac);display:inline-flex;align-items:center}
+.dw .dots::after{content:'';display:inline-block;width:1.1em;text-align:left;animation:dw-dots 1.2s steps(1) infinite}
+@keyframes dw-dots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
+.dw .t.busy{position:relative;overflow:hidden;animation:dw-glow 1.6s ease-in-out infinite;animation-delay:var(--ph,0s)}
+.dw .t.busy::before{content:'';position:absolute;left:0;right:0;top:0;height:3px;
+  background:linear-gradient(90deg,transparent,var(--ac),transparent) no-repeat;background-size:35% 100%;
+  animation:dw-bar 1.6s linear infinite;animation-delay:var(--ph,0s)}
+@keyframes dw-bar{from{background-position:-50% 0}to{background-position:150% 0}}
+@keyframes dw-glow{0%,100%{box-shadow:0 0 0 1px rgba(99,102,241,.25)}50%{box-shadow:0 0 0 3px rgba(99,102,241,.35)}}
+.dw .activity{display:block}.dw .activity .badge{white-space:normal;text-align:left}
+@media (prefers-reduced-motion:reduce){.dw .hg,.dw .ai-ic.pulse,.dw .dots::after,.dw .t.busy,.dw .t.busy::before{animation:none}}
 .dw .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:16px 0 6px}
 .dw .kpi{background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:2px}
 .dw .kpi b{font-size:24px;line-height:1.15;font-variant-numeric:tabular-nums}.dw .kpi span{color:var(--mu);font-size:12px}
@@ -119,7 +150,7 @@ const CSS = `
 .dw .t{background:var(--sf);border:1px solid var(--bd);border-left:4px solid var(--bd);border-radius:10px;padding:12px 14px;
   display:flex;flex-direction:column;gap:8px;min-width:0}
 .dw .t.mt{align-self:stretch}
-.dw .t.bad,.dw .t.tv-MANUELL{border-left-color:var(--bad)}.dw .t.warn{border-left-color:var(--pend)}.dw .t.ok,.dw .t.tv-MERGEN{border-left-color:var(--ok)}
+.dw .t.tone-bad,.dw .t.tv-MANUELL{border-left-color:var(--bad)}.dw .t.tone-warn{border-left-color:var(--pend)}.dw .t.tone-ok,.dw .t.tv-MERGEN{border-left-color:var(--ok)}
 .dw .t.tv-LOESEN{border-left-color:var(--ac)}.dw .t.tv-VERWERFEN{border-left-color:var(--med)}
 .dw .t.open{grid-column:1/-1}
 .dw .t-head{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0}
@@ -187,14 +218,14 @@ function sevBadges(alerts: any[]): string {
 }
 
 function ciBadge(ci: string): string {
-  const t: Record<string, string> = { success: '✓ grün', failure: '✗ rot', pending: '⏳ läuft', none: 'keine Checks' };
+  const t: Record<string, string> = { success: '✓ grün', failure: '✗ rot', pending: `${HG()} läuft`, none: 'keine Checks' };
   return `<span class="badge ${ci}">${t[ci] ?? ci}</span>`;
 }
 
 function prBadges(prs: any[]): string {
   if (!prs.length) return '<span class="mu">–</span>';
   const n = (ci: string) => prs.filter((p) => p.ci === ci).length;
-  return [['success', '✓'], ['failure', '✗'], ['pending', '⏳'], ['none', '?']]
+  return [['success', '✓'], ['failure', '✗'], ['pending', HG()], ['none', '?']]
     .filter(([c]) => n(c)).map(([c, i]) => `<span class="badge ${c}">${n(c)} ${i}</span>`).join('');
 }
 
@@ -293,7 +324,7 @@ function renderRepoDetail(r: any, s: Status): string {
         ${p.mergeable === 'CONFLICTING' ? '<span class="badge failure">Konflikt</span>' : ''}${p.manual ? '<span class="badge failure">manuell</span>' : ''}</div>
       <a href="${esc(p.url)}" target="_blank">#${p.number} ${esc(p.title)}</a>
       ${p.attempts ? `<span class="mu small">${p.attempts} Claude-Versuch(e)</span>` : ''}
-      <div class="actions">${busy(key) ? '<span class="badge pending">🤖 Claude arbeitet…</span>' : `${mergeButton(key, p)}
+      <div class="actions">${busy(key) ? working('Claude arbeitet') : `${mergeButton(key, p)}
         <button class="sm" data-a="fix-pr" data-repo="${esc(r.fullName)}" data-pr="${p.number}">${btnLabel('Claude reparieren lassen', true)}</button>
         ${p.manual ? `<button class="sm" data-a="release" data-key="${esc(key)}">Automatik freigeben</button>` : ''}`}</div>
     </div>`;
@@ -308,7 +339,7 @@ function renderRepoDetail(r: any, s: Status): string {
       <div class="row"><b>${esc(pkg)}</b>${sevBadges(list)}</div>
       <span class="mu small">${esc(list[0].ecosystem)} · ${esc(list[0].manifest)} · ${list[0].patched ? `Fix: ${esc(list[0].patched)}` : 'kein Fix verfügbar'}</span>
       <span class="small">${list.map((a) => `<a href="${esc(a.url)}" target="_blank" title="${esc(a.summary)}">${esc(a.ghsa || '#' + a.number)}</a>`).join(' · ')}</span>
-      <div class="actions">${busy(key) ? '<span class="badge pending">🤖 Claude arbeitet…</span>'
+      <div class="actions">${busy(key) ? working('Claude arbeitet')
         : waiting ? `<span class="badge success" title="Fix gemergt bzw. laut Claude bereits im Code – Dependabot hat den Alert noch nicht geschlossen">✓ behoben, wartet auf GitHub (${rel(waiting.since)})</span>`
         : list[0].patched ? `<button class="sm" data-a="fix-alert" data-repo="${esc(r.fullName)}" data-pkg="${esc(pkg)}">${btnLabel('Claude beheben lassen', true)}</button>` : ''}</div>
     </div>`;
@@ -335,7 +366,8 @@ function renderRepoTile(r: any, s: Status): string {
   const localOn = !!s.config.localCheck;
   const dep = r.alertsEnabled === false || r.securityFixesEnabled === false ? '<span class="badge failure">aus</span>'
     : r.alertsEnabled ? '<span class="badge success">aktiv</span>' : '<span class="mu">?</span>';
-  return `<div class="t ${repoTone(r, s)} ${open ? 'open' : ''}">
+  const act = repoActivity(r.fullName, s);
+  return `<div class="t tone-${repoTone(r, s)} ${open ? 'open' : ''} ${act?.running ? 'busy' : ''}" style="${phase(1600)}">
     <button class="rsum" data-a="toggle" data-repo="${esc(r.fullName)}" data-tip="${esc(REPO_TIP)}">
       <span class="t-head"><span class="t-title">${esc(r.name)} ${r.private ? '<span class="mu">🔒</span>' : ''} ${r.error ? '<span class="failure">⚠</span>' : ''}</span>
         <span class="mu">${open ? '▾' : '▸'}</span></span>
@@ -345,6 +377,7 @@ function renderRepoTile(r: any, s: Status): string {
         ${localOn ? `<span class="k">Lokal</span><span>${localBadges(r)}</span>` : ''}
         <span class="k">Dependabot</span><span>${dep}</span>
       </span>
+      ${act ? `<span class="activity">${act.running ? working(act.text) : `<span class="badge pending">${HG()} ${esc(act.text)}</span>`}</span>` : ''}
       <span class="t-foot">${lastEv ? `${TYPE_ICON[lastEv.type] ?? ''} ${esc(lastEv.text)} · ${rel(lastEv.time)}` : 'Noch keine Ereignisse'}</span>
     </button>
     ${open ? renderRepoDetail(r, s) : ''}
@@ -365,9 +398,9 @@ function actionsFor(m: Manual): [string, string][] {
 
 function renderAssessment(m: Manual): string {
   const a = m.assessment;
-  if (m.busy) return '<div class="ai"><span class="badge pending">🤖 Claude arbeitet an diesem Fall…</span></div>';
+  if (m.busy) return `<div class="ai">${working('Claude arbeitet an diesem Fall')}</div>`;
   if (m.assessing) {
-    return `<div class="ai"><span class="badge pending">🔍 ${m.assessing === 'running' ? 'KI bewertet gerade…' : 'Bewertung in Warteschlange'}</span></div>`;
+    return `<div class="ai">${m.assessing === 'running' ? working('KI bewertet gerade') : `<span class="badge pending">${HG()} Bewertung in Warteschlange</span>`}</div>`;
   }
   if (!a) return '';
   if (a.error || !a.verdict) {
@@ -396,7 +429,7 @@ function renderManualTile(m: Manual, s: Status): string {
   const alerts = pkg ? (repo?.alerts ?? []).filter((x: any) => x.pkg === pkg) : [];
   const chip = m.kind === 'pr' && m.pr ? `PR #${m.pr.number}` : m.kind === 'alert' ? 'Alert' : 'Fall';
   const subject = pr ? `${ciBadge(pr.ci)} ${esc(pr.title)}` : pkg ? `<b>${esc(pkg)}</b> ${sevBadges(alerts)}` : '';
-  const tone = a?.verdict ? `tv-${a.verdict}` : 'bad';
+  const tone = a?.verdict ? `tv-${a.verdict}` : 'tone-bad';
 
   const valid = a?.verdict && !a.error && !m.busy && !m.assessing;
   const acts = actionsFor(m);
@@ -406,7 +439,8 @@ function renderManualTile(m: Manual, s: Status): string {
   const canAssess = !m.busy && !m.assessing && m.kind !== 'unknown';
   const confirmOther = (label: string) => `Die KI empfiehlt „${VERDICT_LABEL[a!.verdict!]}“. Trotzdem „${label}“ ausführen?`;
 
-  return `<div class="t mt ${tone}">
+  const tileBusy = m.busy || m.assessing === 'running';
+  return `<div class="t mt ${tone} ${tileBusy ? 'busy' : ''}" style="${phase(1600)}">
     <div class="t-head"><span class="t-title">${esc(repoName)}</span>
       ${m.url ? `<a class="chip" href="${esc(m.url)}" target="_blank" title="Auf GitHub öffnen">${chip} ↗</a>` : `<span class="chip">${chip}</span>`}</div>
     <div class="headline">🛑 ${esc(manualHeadline(m.text))}</div>
@@ -449,11 +483,11 @@ function renderMain(s: Status): string {
   const unassessed = s.manual.filter((m) => (!m.assessment || m.assessment.error) && !m.assessing && !m.busy && m.kind !== 'unknown').length;
 
   const work = [
-    s.running ? `<div class="t warn"><div class="t-head"><span class="t-title">🤖 Claude repariert</span><span class="chip">seit ${rel(s.running.startedAt).replace('vor ', '')}</span></div>
+    s.running ? `<div class="t tone-warn busy" style="${phase(1600)}"><div class="t-head"><span class="t-title">${working('Claude repariert')}</span><span class="chip">seit ${rel(s.running.startedAt).replace('vor ', '')}</span></div>
       <div><b>${esc(s.running.repo.split('/')[1])}</b> · ${esc(s.running.title)}</div></div>` : '',
-    s.assessRunning ? `<div class="t warn"><div class="t-head"><span class="t-title">🔍 KI bewertet</span><span class="chip">seit ${rel(s.assessRunning.startedAt).replace('vor ', '')}</span></div>
+    s.assessRunning ? `<div class="t tone-warn busy" style="${phase(1600)}"><div class="t-head"><span class="t-title">${working('KI bewertet')}</span><span class="chip">seit ${rel(s.assessRunning.startedAt).replace('vor ', '')}</span></div>
       <div><b>${esc(s.assessRunning.repo.split('/')[1])}</b> · ${esc(s.assessRunning.title)}</div></div>` : '',
-    s.queue.length + s.assessQueue.length ? `<div class="t"><div class="t-head"><span class="t-title">⏳ Warteschlange</span></div>
+    s.queue.length + s.assessQueue.length ? `<div class="t"><div class="t-head"><span class="t-title">${HG()} Warteschlange</span></div>
       <div>${s.queue.length} Reparatur(en) · ${s.assessQueue.length} Bewertung(en)</div>
       <div class="actions"><button class="sm" data-a="cancel-queue">Warteschlangen leeren</button></div></div>` : '',
   ].join('');
@@ -469,7 +503,7 @@ function renderMain(s: Status): string {
         <div class="mu small">${esc(s.config.owner)} · ${repos.length} Repos · gh ${s.tools.gh ? '✓' : '✗'} · Claude ${s.tools.claude ? '✓' : '✗'}
         ${!s.initialized ? ' · <b>Erster Scan: Automatik startet danach</b>' : ''}</div></div>
       <div class="row">
-        <span class="mu small">${s.scanning ? '⏳ Scan läuft…' : `Scan ${rel(s.lastScanAt)} · nächster ${rel(s.nextScanAt)}`}</span>
+        <span class="mu small">${s.scanning ? `${HG()} Scan läuft…` : `Scan ${rel(s.lastScanAt)} · nächster ${rel(s.nextScanAt)}`}</span>
         <button class="pri" data-a="scan" ${s.scanning ? 'disabled' : ''}>Jetzt prüfen</button>
         <button data-a="settings">${showSettings ? 'Einstellungen schließen' : 'Einstellungen'}</button>
       </div></div>
@@ -481,7 +515,7 @@ function renderMain(s: Status): string {
       ${kpi(cnt('medium') + cnt('low'), 'Mittel / Niedrig', 'medium')}
       ${kpi(prs.length, `Offene PRs${prs.length ? ` · ${prs.filter((p) => p.ci === 'failure').length} rot` : ''}`, 'pending')}
       ${kpi(s.manual.length, 'Braucht dich', 'failure')}
-      ${kpi(inWork, 'In Arbeit', 'pending')}
+      ${kpi(inWork, inWork ? `${HG()} In Arbeit` : 'In Arbeit', 'pending')}
       ${localOn ? kpi(localStale.length, 'Lokal veraltet', 'pending') : ''}
     </div>
     ${work ? `<div class="sec"><h2>Läuft gerade</h2></div><div class="grid w">${work}</div>` : ''}
