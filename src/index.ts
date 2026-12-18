@@ -47,6 +47,13 @@ const DISMISS_LABEL: Record<string, string> = {
   tolerable_risk: 'Risiko tragbar', not_used: 'wird nicht genutzt', inaccurate: 'Fehlalarm', no_bandwidth: 'keine Kapazität',
 };
 
+/** KI-Symbol: nur auf Knöpfen, bei denen Claude tatsächlich arbeitet */
+const AI_ICON = '<svg class="ai-ic" viewBox="0 0 16 16" role="img" aria-label="KI"><path d="M8 0l1.7 5.1L15 6.9l-5.3 1.8L8 14l-1.7-5.3L1 6.9l5.3-1.8z"/><path d="M13.5 10.5l.6 1.8 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6z"/></svg>';
+/** Beschriftung eines Knopfs; mit KI-Symbol, wenn Claude dabei arbeitet */
+const btnLabel = (text: string, ai: boolean) => `${ai ? AI_ICON : ''}${esc(text)}`;
+/** Arbeitet Claude bei dieser Aktion? (Lösen/Beheben, Konflikte lösen) */
+const actUsesAi = (act: string, label: string) => act === 'fix' || (act === 'merge' && label.startsWith('Konflikte'));
+
 const SEV_LABEL: Record<Sev, string> = { critical: 'Kritisch', high: 'Hoch', medium: 'Mittel', low: 'Niedrig', unknown: '?' };
 const TYPE_ICON: Record<string, string> = {
   merge: '✅', 'claude-ok': '🤖', 'claude-fail': '⚠️', manual: '🛑', alert: '🚨', assess: '🔍', info: 'ℹ️', error: '❌',
@@ -99,6 +106,7 @@ const CSS = `
   background:#1f2030;color:#f1f1f6;box-shadow:0 4px 16px rgba(0,0,0,.25);pointer-events:none;white-space:normal}
 .dw.dark .dw-tip{background:#e9e9f1;color:#15151c}
 .dw .small{font-size:12px}
+.dw .ai-ic{width:12px;height:12px;fill:currentColor;vertical-align:-2px;margin-right:5px;flex:none}
 .dw .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:16px 0 6px}
 .dw .kpi{background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:2px}
 .dw .kpi b{font-size:24px;line-height:1.15;font-variant-numeric:tabular-nums}.dw .kpi span{color:var(--mu);font-size:12px}
@@ -243,7 +251,7 @@ function mergeButton(key: string, p: any): string {
     ? ['Mergen, sobald CI grün', '']
     : ['Mergen', ''];
   return `<button class="sm ${confirmText ? '' : 'pri'}" data-a="act" data-act="merge" data-key="${esc(key)}"
-    ${confirmText ? `data-confirm="${esc(confirmText)}"` : ''}>${esc(label)}</button>`;
+    ${confirmText ? `data-confirm="${esc(confirmText)}"` : ''}>${btnLabel(label, actUsesAi('merge', label))}</button>`;
 }
 
 const REPO_TIP = 'Klappt diese Kachel auf bzw. zu: Pull Requests, Sicherheits-Alerts und lokale Kopien des Repos mit allen Knöpfen.';
@@ -286,7 +294,7 @@ function renderRepoDetail(r: any, s: Status): string {
       <a href="${esc(p.url)}" target="_blank">#${p.number} ${esc(p.title)}</a>
       ${p.attempts ? `<span class="mu small">${p.attempts} Claude-Versuch(e)</span>` : ''}
       <div class="actions">${busy(key) ? '<span class="badge pending">🤖 Claude arbeitet…</span>' : `${mergeButton(key, p)}
-        <button class="sm" data-a="fix-pr" data-repo="${esc(r.fullName)}" data-pr="${p.number}">Claude reparieren lassen</button>
+        <button class="sm" data-a="fix-pr" data-repo="${esc(r.fullName)}" data-pr="${p.number}">${btnLabel('Claude reparieren lassen', true)}</button>
         ${p.manual ? `<button class="sm" data-a="release" data-key="${esc(key)}">Automatik freigeben</button>` : ''}`}</div>
     </div>`;
   }).join('') || '<div class="mu">✓ Keine offenen Update-PRs.</div>';
@@ -302,7 +310,7 @@ function renderRepoDetail(r: any, s: Status): string {
       <span class="small">${list.map((a) => `<a href="${esc(a.url)}" target="_blank" title="${esc(a.summary)}">${esc(a.ghsa || '#' + a.number)}</a>`).join(' · ')}</span>
       <div class="actions">${busy(key) ? '<span class="badge pending">🤖 Claude arbeitet…</span>'
         : waiting ? `<span class="badge success" title="Fix gemergt bzw. laut Claude bereits im Code – Dependabot hat den Alert noch nicht geschlossen">✓ behoben, wartet auf GitHub (${rel(waiting.since)})</span>`
-        : list[0].patched ? `<button class="sm" data-a="fix-alert" data-repo="${esc(r.fullName)}" data-pkg="${esc(pkg)}">Claude beheben lassen</button>` : ''}</div>
+        : list[0].patched ? `<button class="sm" data-a="fix-alert" data-repo="${esc(r.fullName)}" data-pkg="${esc(pkg)}">${btnLabel('Claude beheben lassen', true)}</button>` : ''}</div>
     </div>`;
   }).join('') || '<div class="mu">✓ Keine offenen Alerts.</div>';
 
@@ -406,11 +414,11 @@ function renderManualTile(m: Manual, s: Status): string {
     <div class="mu small clamp" title="${esc(m.text)}">${esc(m.text)}</div>
     ${renderAssessment(m)}
     <div class="actions">
-      ${primary ? `<button class="pri sm" data-a="act" data-act="${primary[0]}" data-key="${esc(m.key)}">✓ ${esc(primary[1])}</button>` : ''}
+      ${primary ? `<button class="pri sm" data-a="act" data-act="${primary[0]}" data-key="${esc(m.key)}">${btnLabel(`✓ ${primary[1]}`, actUsesAi(primary[0], primary[1]))}</button>` : ''}
       ${others.map(([act, label]) => `<button class="sm" data-a="act" data-act="${act}" data-key="${esc(m.key)}"
-          data-confirm="${esc(confirmOther(label))}">${esc(label)}</button>`).join('')}
+          data-confirm="${esc(confirmOther(label))}">${btnLabel(label, actUsesAi(act, label))}</button>`).join('')}
       ${valid ? `<button class="sm" data-a="why" data-key="${esc(m.key)}">${openAssess.has(m.key) ? 'Details ▾' : 'Details ▸'}</button>` : ''}
-      ${canAssess ? `<button class="sm ${a ? '' : 'pri'}" data-a="assess" data-key="${esc(m.key)}">${a ? (a.error ? 'Erneut bewerten' : 'Neu bewerten') : '🔍 KI bewerten'}</button>` : ''}
+      ${canAssess ? `<button class="sm ${a ? '' : 'pri'}" data-a="assess" data-key="${esc(m.key)}">${btnLabel(a ? (a.error ? 'Erneut bewerten' : 'Neu bewerten') : 'KI bewerten', true)}</button>` : ''}
       <button class="sm" data-a="release" data-key="${esc(m.key)}">Automatik freigeben</button>
     </div>
   </div>`;
@@ -463,7 +471,7 @@ function renderMain(s: Status): string {
       <div class="row">
         <span class="mu small">${s.scanning ? '⏳ Scan läuft…' : `Scan ${rel(s.lastScanAt)} · nächster ${rel(s.nextScanAt)}`}</span>
         <button class="pri" data-a="scan" ${s.scanning ? 'disabled' : ''}>Jetzt prüfen</button>
-        <button data-a="settings">${showSettings ? 'Einstellungen schließen' : '⚙ Einstellungen'}</button>
+        <button data-a="settings">${showSettings ? 'Einstellungen schließen' : 'Einstellungen'}</button>
       </div></div>
     ${warns.map((w) => `<div class="warn">${w}</div>`).join('')}
     <div id="dw-settings-slot"></div>
@@ -478,7 +486,7 @@ function renderMain(s: Status): string {
     </div>
     ${work ? `<div class="sec"><h2>Läuft gerade</h2></div><div class="grid w">${work}</div>` : ''}
     ${manual ? `<div class="sec"><h2>Braucht deine Prüfung <span class="count">${s.manual.length}</span></h2>
-        ${unassessed ? `<button class="sm" data-a="assess-all">🔍 Alle bewerten (${unassessed})</button>` : ''}</div>
+        ${unassessed ? `<button class="sm" data-a="assess-all">${btnLabel(`Alle bewerten (${unassessed})`, true)}</button>` : ''}</div>
       <div class="grid m">${manual}</div>` : ''}
     <div class="sec"><h2>Repositories <span class="count">${visible.length}${onlyProblems ? ` von ${repos.length}` : ''}</span></h2>
       <div class="row filter">
