@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 
 // ── Typen ──────────────────────────────────────────────────────────────
 
@@ -49,6 +50,8 @@ interface Config {
   localCheck: boolean;
   /** Suchordner für lokale Klone, durch Komma getrennt (je 2 Ebenen tief) */
   localRoots: string;
+  /** Claude-Chats der Wächter-Läufe nach Abschluss löschen */
+  deleteChats: boolean;
 }
 
 interface LocalClone {
@@ -207,6 +210,7 @@ const DEFAULT_CONFIG: Config = {
   dailySummaryHour: 8,
   localCheck: true,
   localRoots: os.homedir(),
+  deleteChats: true,
 };
 
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -861,12 +865,81 @@ Abhängigkeit entfernen oder das Elternpaket so ändern, dass "${a[0]?.pkg}" nic
 ${hintBlock(job.hint)}${RULES}`;
 }
 
+// ── Claude-Chats der Wächter-Läufe aufräumen ───────────────────────────
+
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+/** So benennt Claude Code die Projektordner: jedes Zeichen außer Buchstaben/Ziffern wird zu „-“ */
+const encodeProjectDir = (dir: string) => path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-');
+
+/** Entfernt einen Projektordner, wenn er nur noch einen leeren memory-Ordner enthält. */
+function removeProjectIfEmpty(projectDir: string): void {
+  try {
+    const rest = fs.readdirSync(projectDir);
+    const onlyEmptyMemory = rest.every((e) => e === 'memory' && fs.readdirSync(path.join(projectDir, e)).length === 0);
+    if (onlyEmptyMemory) fs.rmSync(projectDir, { recursive: true, force: true });
+  } catch { /* egal */ }
+}
+
+/** Löscht einen abgeschlossenen Chat (Verlauf und Begleitdateien). cwd: Arbeitsordner des Laufs. */
+function deleteChat(sessionId: string, cwd: string): void {
+  if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return;
+  const projects = path.join(CLAUDE_DIR, 'projects');
+  let dirs: string[] = [];
+  try { dirs = fs.readdirSync(projects); } catch { return; }
+  for (const d of dirs) {
+    const pd = path.join(projects, d);
+    if (!fs.existsSync(path.join(pd, `${sessionId}.jsonl`))) continue;
+    fs.rmSync(path.join(pd, `${sessionId}.jsonl`), { force: true });
+    fs.rmSync(path.join(pd, sessionId), { recursive: true, force: true });
+    if (d === encodeProjectDir(cwd)) removeProjectIfEmpty(pd);
+  }
+  for (const sub of ['session-env', 'file-history']) fs.rmSync(path.join(CLAUDE_DIR, sub, sessionId), { recursive: true, force: true });
+  try {
+    for (const f of fs.readdirSync(path.join(CLAUDE_DIR, 'todos'))) {
+      if (f.startsWith(sessionId)) fs.rmSync(path.join(CLAUDE_DIR, 'todos', f), { force: true });
+    }
+  } catch { /* egal */ }
+}
+
+/** Beim Start: alte Chats früherer Wächter-Läufe löschen (nur Projektordner unterhalb des Arbeitsordners). */
+function cleanupOldChats(): number {
+  const work = path.resolve(config.workDir);
+  // Sicherheitsnetz: nur aufräumen, wenn der Arbeitsordner der eigene Datenordner ist
+  if (!config.deleteChats || !(work + path.sep).startsWith(path.resolve(DATA_DIR) + path.sep)) return 0;
+  const prefix = encodeProjectDir(work) + '-';
+  const projects = path.join(CLAUDE_DIR, 'projects');
+  let removed = 0;
+  let dirs: string[] = [];
+  try { dirs = fs.readdirSync(projects); } catch { return 0; }
+  for (const d of dirs.filter((x) => x.startsWith(prefix))) {
+    const pd = path.join(projects, d);
+    let files: string[] = [];
+    try { files = fs.readdirSync(pd); } catch { continue; }
+    for (const f of files.filter((x) => x.endsWith('.jsonl'))) {
+      const id = f.slice(0, -'.jsonl'.length);
+      fs.rmSync(path.join(pd, f), { force: true });
+      fs.rmSync(path.join(pd, id), { recursive: true, force: true });
+      for (const sub of ['session-env', 'file-history']) fs.rmSync(path.join(CLAUDE_DIR, sub, id), { recursive: true, force: true });
+      removed++;
+    }
+    removeProjectIfEmpty(pd);
+  }
+  return removed;
+}
+
 /** Startet `claude -p` und liest das JSON-Ergebnis. */
 async function claudeCall(prompt: string, cwd: string, extraArgs: string[], maxTurns: number, timeoutMin: number):
   Promise<{ ok: boolean; text: string; structured: any; stderr: string; cost?: number }> {
-  const args = ['-p', prompt, '--output-format', 'json', '--max-turns', String(maxTurns), ...extraArgs];
+  const sessionId = randomUUID();
+  const args = ['-p', prompt, '--output-format', 'json', '--max-turns', String(maxTurns), '--session-id', sessionId, ...extraArgs];
   if (config.claudeModel) args.push('--model', config.claudeModel);
-  const r = await run(config.claudeBin, args, { cwd, timeoutMs: timeoutMin * 60_000 });
+  let r: RunResult;
+  try {
+    r = await run(config.claudeBin, args, { cwd, timeoutMs: timeoutMin * 60_000 });
+  } finally {
+    // abgeschlossener Chat soll nicht in CloudCLI liegen bleiben
+    if (config.deleteChats) { try { deleteChat(sessionId, cwd); } catch { /* egal */ } }
+  }
   let text = '';
   let structured: any = null;
   let isError = r.code !== 0;
@@ -1564,7 +1637,7 @@ function readBody(req: http.IncomingMessage): Promise<any> {
 
 const NUM_KEYS: (keyof Config)[] = ['scanIntervalMin', 'alertGraceHours', 'maxAttempts', 'maxTurns', 'claudeTimeoutMin', 'dailySummaryHour'];
 const BOOL_KEYS: (keyof Config)[] = ['includeForks', 'autoMergeDependabot', 'autoMergeClaude', 'autoFixPRs', 'autoFixAlerts',
-  'notifyNewAlert', 'notifyClaudeFixed', 'notifyManual', 'notifyDailySummary', 'localCheck'];
+  'notifyNewAlert', 'notifyClaudeFixed', 'notifyManual', 'notifyDailySummary', 'localCheck', 'deleteChats'];
 const STR_KEYS: (keyof Config)[] = ['owner', 'claudeModel', 'claudeBin', 'ghBin', 'workDir', 'localRoots'];
 
 function applyConfig(body: any): void {
@@ -1721,5 +1794,9 @@ setInterval(() => {
   void maybeDailySummary();
 }, 30_000);
 setTimeout(() => void scanAll(), 3_000);
+setTimeout(() => {
+  const n = cleanupOldChats();
+  if (n) log('info', '-', `${n} abgeschlossene Claude-Chat(s) früherer Läufe gelöscht`);
+}, 1_000);
 
 process.on('SIGTERM', () => { server.close(); process.exit(0); });

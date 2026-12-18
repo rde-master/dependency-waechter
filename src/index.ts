@@ -78,21 +78,12 @@ const CSS = `
 .dw button{font:inherit;border:1px solid var(--bd);background:var(--sf);color:var(--tx);border-radius:6px;padding:4px 10px;cursor:pointer}
 .dw button:hover{border-color:var(--ac)}.dw button.pri{background:var(--ac);border-color:var(--ac);color:#fff}
 .dw button.sm{padding:1px 7px;font-size:12px}.dw button:disabled{opacity:.5;cursor:default}
-.dw .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:14px 0}
-.dw .tile{background:var(--sf);border:1px solid var(--bd);border-radius:8px;padding:10px 12px}
-.dw .tile b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.dw .tile span{color:var(--mu);font-size:12px}
 .dw .warn{border:1px solid var(--bad);color:var(--bad);border-radius:8px;padding:8px 12px;margin:10px 0}
 .dw .card{background:var(--sf);border:1px solid var(--bd);border-radius:8px;padding:8px 12px;margin:6px 0}
-.dw table{width:100%;border-collapse:collapse}
-.dw th{text-align:left;font-weight:600;color:var(--mu);font-size:12px;padding:6px 8px;border-bottom:1px solid var(--bd)}
-.dw td{padding:7px 8px;border-bottom:1px solid var(--bd);vertical-align:top}
-.dw tr.repo{cursor:pointer}.dw tr.repo:hover td{background:var(--sf)}
 .dw .badge{display:inline-block;border-radius:10px;padding:0 7px;font-size:11px;font-weight:600;border:1px solid currentColor;margin-right:3px;white-space:nowrap}
 .dw .critical{color:var(--crit)}.dw .high{color:var(--high)}.dw .medium{color:var(--med)}.dw .low,.dw .unknown{color:var(--low)}
 .dw .success{color:var(--ok)}.dw .failure{color:var(--bad)}.dw .pending{color:var(--pend)}.dw .none{color:var(--mu)}
-.dw .detail td{background:var(--sf)}
-.dw .sub{margin:4px 0 10px}.dw .sub .item{display:flex;gap:8px;align-items:baseline;padding:3px 0;flex-wrap:wrap}
-.dw .hist .item{display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--bd)}
+.dw .hist{padding:4px 12px}.dw .hist .item{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--bd)}.dw .hist .item:last-child{border-bottom:0}
 .dw .hist time{color:var(--mu);white-space:nowrap;font-size:12px;min-width:70px}
 .dw .toast{position:sticky;top:0;z-index:2;background:var(--ac);color:#fff;border-radius:6px;padding:6px 12px;margin-bottom:8px}
 .dw .toast.err{background:var(--bad)}
@@ -101,14 +92,46 @@ const CSS = `
 .dw .set input[type=text],.dw .set input[type=password],.dw .set input[type=number],.dw .set select{font:inherit;width:170px;padding:3px 6px;border:1px solid var(--bd);border-radius:5px;background:var(--bg);color:var(--tx)}
 .dw .set h3{grid-column:1/-1;font-size:13px;margin:12px 0 0;color:var(--mu)}
 .dw .filter button.on{border-color:var(--ac);color:var(--ac)}
-.dw .mcard .assess{margin:8px 0 2px 24px;padding-top:8px;border-top:1px dashed var(--bd)}
-.dw .mcard .assess .row{margin:4px 0}
 .dw .why{white-space:pre-line;margin:6px 0;padding:6px 10px;border-left:3px solid var(--bd)}
 .dw .why b{display:block;margin-top:4px}
 .dw .v-MERGEN{color:var(--ok)}.dw .v-LOESEN{color:var(--ac)}.dw .v-VERWERFEN{color:var(--med)}.dw .v-MANUELL{color:var(--bad)}
 .dw .dw-tip{position:fixed;z-index:1000;display:none;max-width:340px;padding:8px 10px;border-radius:6px;font-size:12px;line-height:1.45;
   background:#1f2030;color:#f1f1f6;box-shadow:0 4px 16px rgba(0,0,0,.25);pointer-events:none;white-space:normal}
 .dw.dark .dw-tip{background:#e9e9f1;color:#15151c}
+.dw .small{font-size:12px}
+.dw .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:16px 0 6px}
+.dw .kpi{background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:2px}
+.dw .kpi b{font-size:24px;line-height:1.15;font-variant-numeric:tabular-nums}.dw .kpi span{color:var(--mu);font-size:12px}
+.dw .sec{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:26px 0 10px}.dw .sec h2{margin:0;font-size:15px}
+.dw .count{color:var(--mu);font-weight:400;margin-left:4px}
+.dw .grid{display:grid;gap:12px;align-items:start}
+.dw .grid.m{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.dw .grid.r{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.dw .grid.w{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.dw .t{background:var(--sf);border:1px solid var(--bd);border-left:4px solid var(--bd);border-radius:10px;padding:12px 14px;
+  display:flex;flex-direction:column;gap:8px;min-width:0}
+.dw .t.mt{align-self:stretch}
+.dw .t.bad,.dw .t.tv-MANUELL{border-left-color:var(--bad)}.dw .t.warn{border-left-color:var(--pend)}.dw .t.ok,.dw .t.tv-MERGEN{border-left-color:var(--ok)}
+.dw .t.tv-LOESEN{border-left-color:var(--ac)}.dw .t.tv-VERWERFEN{border-left-color:var(--med)}
+.dw .t.open{grid-column:1/-1}
+.dw .t-head{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0}
+.dw .t-title{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dw .chip{font-size:11px;padding:1px 8px;border-radius:10px;background:var(--bg);border:1px solid var(--bd);color:var(--mu);white-space:nowrap}
+.dw a.chip:hover{color:var(--ac);text-decoration:none;border-color:var(--ac)}
+.dw .headline{font-weight:600}
+.dw .subject{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.dw .clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.dw .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:2px}
+.dw .ai{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.dw button.rsum{display:flex;flex-direction:column;gap:9px;width:100%;padding:0;border:0;border-radius:0;background:none;text-align:left;color:inherit}
+.dw button.rsum:focus-visible{outline:2px solid var(--ac);outline-offset:4px;border-radius:4px}
+.dw .kv{display:grid;grid-template-columns:78px 1fr;gap:5px 8px;font-size:12px;align-items:center}.dw .kv .k{color:var(--mu)}
+.dw .t-foot{font-size:12px;color:var(--mu);border-top:1px solid var(--bd);padding-top:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dw .t-body{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--bd);padding-top:10px}
+.dw .details{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;align-items:start}
+.dw .panel{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:10px 12px}
+.dw .panel h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mu)}
+.dw .entry{padding:8px 0;border-top:1px solid var(--bd);display:flex;flex-direction:column;gap:5px}.dw .panel h4+.entry{border-top:0}
 .dw .r-niedrig{color:var(--ok)}.dw .r-mittel{color:var(--pend)}.dw .r-hoch{color:var(--bad)}
 `;
 
@@ -121,6 +144,7 @@ const expanded = new Set<string>();
 const openAssess = new Set<string>();
 let showSettings = false;
 let onlyProblems = false;
+let histAll = false;
 let toast: { text: string; err: boolean } | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -199,14 +223,13 @@ function localBadges(r: any): string {
 
 function renderLocal(r: any): string {
   const list: LocalClone[] = r.local ?? [];
-  if (!last?.config.localCheck) return '';
-  if (!list.length) return '<b>Lokale Kopien</b><div class="mu">Keine lokale Kopie in den Suchordnern gefunden.</div>';
-  return '<b>Lokale Kopien</b>' + list.map((l) => {
+  if (!list.length) return '<div class="mu">Keine lokale Kopie in den Suchordnern gefunden.</div>';
+  return list.map((l) => {
     const [cls, short, long] = localState(l, r.defaultBranch);
     const canPull = !l.error && l.branch && l.behind > 0 && !l.ahead && !l.dirty;
-    return `<div class="item"><span class="badge ${cls}">${esc(short)}</span><code>${esc(l.path)}</code>
-      <span class="mu">${esc(l.branch || '–')} · ${esc(long)} · geprüft ${rel(l.checkedAt)}</span>
-      ${canPull ? `<button class="sm" data-a="local-pull" data-path="${esc(l.path)}">Nachziehen (fast-forward)</button>` : ''}</div>`;
+    return `<div class="entry"><div class="row"><span class="badge ${cls}">${esc(short)}</span><code>${esc(l.path)}</code></div>
+      <span class="mu small">${esc(l.branch || '–')} · ${esc(long)} · geprüft ${rel(l.checkedAt)}</span>
+      ${canPull ? `<div class="actions"><button class="sm" data-a="local-pull" data-path="${esc(l.path)}">Nachziehen (fast-forward)</button></div>` : ''}</div>`;
   }).join('');
 }
 
@@ -223,40 +246,101 @@ function mergeButton(key: string, p: any): string {
     ${confirmText ? `data-confirm="${esc(confirmText)}"` : ''}>${esc(label)}</button>`;
 }
 
+const REPO_TIP = 'Klappt diese Kachel auf bzw. zu: Pull Requests, Sicherheits-Alerts und lokale Kopien des Repos mit allen Knöpfen.';
+
+/** Kurze Überschrift für einen Prüffall aus dem Grundtext */
+function manualHeadline(text: string): string {
+  if (/Merge-Konflikt/i.test(text)) return 'Merge-Konflikt';
+  if (/keine CI-Checks/i.test(text)) return 'Keine CI – Merge nur nach Freigabe';
+  if (/CI schlägt/i.test(text)) return 'CI rot trotz Claude-Versuchen';
+  if (/ohne verfügbare Fix-Version/i.test(text)) return 'Noch keine Fix-Version';
+  if (/Merge fehlgeschlagen|Merge ist fehlgeschlagen/i.test(text)) return 'Merge blockiert';
+  if (/GitHub führt den Alert/i.test(text)) return 'Alert bleibt auf GitHub offen';
+  if (/nicht beheben|nicht reparieren/i.test(text)) return 'Claude ist gescheitert';
+  return 'Prüfung nötig';
+}
+
+/** Zustand einer Repo-Kachel: bad (rot), warn (gelb), ok (grün) */
+function repoTone(r: any, s: Status): 'bad' | 'warn' | 'ok' {
+  const sev = (x: string) => r.alerts.some((a: any) => a.severity === x);
+  const manual = s.manual.some((m) => m.repo === r.fullName);
+  if (r.error || sev('critical') || sev('high') || manual || r.prs.some((p: any) => p.ci === 'failure')) return 'bad';
+  if (r.alerts.length || r.prs.length || r.alertsEnabled === false || r.securityFixesEnabled === false
+    || (s.config.localCheck && (r.local ?? []).some((l: LocalClone) => l.behind > 0 || l.error))) return 'warn';
+  return 'ok';
+}
+
+function repoScore(r: any, s: Status): number {
+  const n = (x: string) => r.alerts.filter((a: any) => a.severity === x).length;
+  return n('critical') * 1000 + n('high') * 100 + s.manual.filter((m) => m.repo === r.fullName).length * 80
+    + r.prs.filter((p: any) => p.ci === 'failure').length * 50 + n('medium') * 5 + n('low') + r.prs.length;
+}
+
 function renderRepoDetail(r: any, s: Status): string {
   const busy = (key: string) => s.running?.key === key || s.queue.some((q) => q.key === key);
   const prs = r.prs.map((p: any) => {
     const key = `${r.fullName}#${p.number}`;
-    return `<div class="item">${ciBadge(p.ci)}${p.kind === 'claude' ? '<span class="badge none">🤖 Claude</span>' : ''}
+    return `<div class="entry">
+      <div class="row">${ciBadge(p.ci)}${p.kind === 'claude' ? '<span class="chip">🤖 Claude</span>' : '<span class="chip">Dependabot</span>'}
+        ${p.mergeable === 'CONFLICTING' ? '<span class="badge failure">Konflikt</span>' : ''}${p.manual ? '<span class="badge failure">manuell</span>' : ''}</div>
       <a href="${esc(p.url)}" target="_blank">#${p.number} ${esc(p.title)}</a>
-      <span class="mu">${p.attempts ? `${p.attempts} Claude-Versuch(e)` : ''} ${p.mergeable === 'CONFLICTING' ? '· Konflikt' : ''}</span>
-      ${p.manual ? `<span class="badge failure">manuell</span><button class="sm" data-a="release" data-key="${esc(key)}">Automatik freigeben</button>` : ''}
-      ${busy(key) ? '<span class="badge pending">Claude arbeitet…</span>' : `${mergeButton(key, p)}
-        <button class="sm" data-a="fix-pr" data-repo="${esc(r.fullName)}" data-pr="${p.number}">Claude reparieren lassen</button>`}
+      ${p.attempts ? `<span class="mu small">${p.attempts} Claude-Versuch(e)</span>` : ''}
+      <div class="actions">${busy(key) ? '<span class="badge pending">🤖 Claude arbeitet…</span>' : `${mergeButton(key, p)}
+        <button class="sm" data-a="fix-pr" data-repo="${esc(r.fullName)}" data-pr="${p.number}">Claude reparieren lassen</button>
+        ${p.manual ? `<button class="sm" data-a="release" data-key="${esc(key)}">Automatik freigeben</button>` : ''}`}</div>
     </div>`;
-  }).join('') || '<div class="mu">Keine offenen Update-PRs.</div>';
+  }).join('') || '<div class="mu">✓ Keine offenen Update-PRs.</div>';
 
   const groups = new Map<string, any[]>();
   for (const a of r.alerts) groups.set(a.pkg, [...(groups.get(a.pkg) ?? []), a]);
   const alerts = [...groups.entries()].map(([pkg, list]) => {
     const key = `${r.fullName}:alert:${list[0].ecosystem}:${pkg}`;
     const waiting = s.waitingAlerts?.find((w) => w.key === key);
-    return `<div class="item">${sevBadges(list)}<b>${esc(pkg)}</b><span class="mu">${esc(list[0].ecosystem)} · ${esc(list[0].manifest)}</span>
-      ${list.map((a) => `<a href="${esc(a.url)}" target="_blank" title="${esc(a.summary)}">${esc(a.ghsa || '#' + a.number)}</a>`).join(' ')}
-      <span class="mu">${list[0].patched ? `Fix: ${esc(list[0].patched)}` : 'kein Fix verfügbar'}</span>
-      ${busy(key) ? '<span class="badge pending">Claude arbeitet…</span>'
+    return `<div class="entry">
+      <div class="row"><b>${esc(pkg)}</b>${sevBadges(list)}</div>
+      <span class="mu small">${esc(list[0].ecosystem)} · ${esc(list[0].manifest)} · ${list[0].patched ? `Fix: ${esc(list[0].patched)}` : 'kein Fix verfügbar'}</span>
+      <span class="small">${list.map((a) => `<a href="${esc(a.url)}" target="_blank" title="${esc(a.summary)}">${esc(a.ghsa || '#' + a.number)}</a>`).join(' · ')}</span>
+      <div class="actions">${busy(key) ? '<span class="badge pending">🤖 Claude arbeitet…</span>'
         : waiting ? `<span class="badge success" title="Fix gemergt bzw. laut Claude bereits im Code – Dependabot hat den Alert noch nicht geschlossen">✓ behoben, wartet auf GitHub (${rel(waiting.since)})</span>`
-        : list[0].patched ? `<button class="sm" data-a="fix-alert" data-repo="${esc(r.fullName)}" data-pkg="${esc(pkg)}">Claude beheben lassen</button>` : ''}
+        : list[0].patched ? `<button class="sm" data-a="fix-alert" data-repo="${esc(r.fullName)}" data-pkg="${esc(pkg)}">Claude beheben lassen</button>` : ''}</div>
     </div>`;
-  }).join('') || '<div class="mu">Keine offenen Alerts.</div>';
+  }).join('') || '<div class="mu">✓ Keine offenen Alerts.</div>';
 
   const settingsWarn = r.alertsEnabled === false || r.securityFixesEnabled === false
-    ? `<div class="item"><span class="badge failure">Dependabot ${r.alertsEnabled === false ? 'Alerts aus' : 'Security-Updates aus'}</span>
+    ? `<div class="row"><span class="badge failure">Dependabot ${r.alertsEnabled === false ? 'Alerts aus' : 'Security-Updates aus'}</span>
        <button class="sm" data-a="enable" data-repo="${esc(r.fullName)}">Aktivieren</button></div>` : '';
 
-  return `<tr class="detail"><td colspan="${s.config.localCheck ? 6 : 5}"><div class="sub">
-    ${r.error ? `<div class="item failure">${esc(r.error)}</div>` : ''}${settingsWarn}
-    <b>Pull Requests</b>${prs}<b>Sicherheits-Alerts</b>${alerts}${renderLocal(r)}</div></td></tr>`;
+  return `<div class="t-body">
+    ${r.error ? `<div class="warn">${esc(r.error)}</div>` : ''}${settingsWarn}
+    <div class="details">
+      <div class="panel"><h4>Pull Requests (${r.prs.length})</h4>${prs}</div>
+      <div class="panel"><h4>Sicherheits-Alerts (${r.alerts.length})</h4>${alerts}</div>
+      ${s.config.localCheck ? `<div class="panel"><h4>Lokale Kopien</h4>${renderLocal(r)}</div>` : ''}
+    </div>
+    <div class="row"><a href="${esc(r.url)}" target="_blank">Auf GitHub öffnen ↗</a></div>
+  </div>`;
+}
+
+function renderRepoTile(r: any, s: Status): string {
+  const open = expanded.has(r.fullName);
+  const lastEv = s.history.find((h) => h.repo === r.name);
+  const localOn = !!s.config.localCheck;
+  const dep = r.alertsEnabled === false || r.securityFixesEnabled === false ? '<span class="badge failure">aus</span>'
+    : r.alertsEnabled ? '<span class="badge success">aktiv</span>' : '<span class="mu">?</span>';
+  return `<div class="t ${repoTone(r, s)} ${open ? 'open' : ''}">
+    <button class="rsum" data-a="toggle" data-repo="${esc(r.fullName)}" data-tip="${esc(REPO_TIP)}">
+      <span class="t-head"><span class="t-title">${esc(r.name)} ${r.private ? '<span class="mu">🔒</span>' : ''} ${r.error ? '<span class="failure">⚠</span>' : ''}</span>
+        <span class="mu">${open ? '▾' : '▸'}</span></span>
+      <span class="kv">
+        <span class="k">Alerts</span><span>${sevBadges(r.alerts)}</span>
+        <span class="k">PRs</span><span>${prBadges(r.prs)}</span>
+        ${localOn ? `<span class="k">Lokal</span><span>${localBadges(r)}</span>` : ''}
+        <span class="k">Dependabot</span><span>${dep}</span>
+      </span>
+      <span class="t-foot">${lastEv ? `${TYPE_ICON[lastEv.type] ?? ''} ${esc(lastEv.text)} · ${rel(lastEv.time)}` : 'Noch keine Ereignisse'}</span>
+    </button>
+    ${open ? renderRepoDetail(r, s) : ''}
+  </div>`;
 }
 
 /** Mögliche Aktionen eines Prüffalls: [Aktion, Beschriftung] */
@@ -273,46 +357,63 @@ function actionsFor(m: Manual): [string, string][] {
 
 function renderAssessment(m: Manual): string {
   const a = m.assessment;
-  if (m.busy) return '<div class="assess"><span class="badge pending">🤖 Claude arbeitet an diesem Fall…</span></div>';
+  if (m.busy) return '<div class="ai"><span class="badge pending">🤖 Claude arbeitet an diesem Fall…</span></div>';
   if (m.assessing) {
-    return `<div class="assess"><span class="badge pending">🔍 ${m.assessing === 'running' ? 'KI bewertet gerade…' : 'Bewertung in Warteschlange'}</span></div>`;
+    return `<div class="ai"><span class="badge pending">🔍 ${m.assessing === 'running' ? 'KI bewertet gerade…' : 'Bewertung in Warteschlange'}</span></div>`;
   }
   if (!a) return '';
   if (a.error || !a.verdict) {
-    return `<div class="assess row"><span class="badge failure">Bewertung fehlgeschlagen</span><span class="mu">${esc(a.error)}</span>
-      <button class="sm" data-a="assess" data-key="${esc(m.key)}">Erneut bewerten</button></div>`;
+    return `<div class="ai"><div class="row"><span class="badge failure">Bewertung fehlgeschlagen</span></div>
+      <span class="mu small clamp">${esc(a.error)}</span></div>`;
   }
   const open = openAssess.has(m.key);
   const stale = m.pr && a.sha && a.sha !== m.pr.headSha;
-  const recommended = VERDICT_ACTION[a.verdict];
-  const acts = actionsFor(m);
-  const primary = acts.find(([act]) => act === recommended);
-  const others = acts.filter(([act]) => act !== recommended);
   const dismissNote = a.verdict === 'VERWERFEN' && a.dismissReason ? ` (${DISMISS_LABEL[a.dismissReason] ?? a.dismissReason})` : '';
-  return `<div class="assess">
+  return `<div class="ai">
     <div class="row"><span class="badge v-${a.verdict}">Empfehlung: ${VERDICT_LABEL[a.verdict]}${esc(dismissNote)}</span>
       <span class="badge r-${esc(a.risk)}">Risiko ${esc(a.risk)}</span>
-      <span style="flex:1">${esc(a.summary)}</span>
-      <span class="mu" title="${esc(new Date(a.at).toLocaleString('de-DE'))}">🔍 ${rel(a.at)}</span>
-      ${stale ? '<span class="badge pending" title="Der PR hat sich seit der Bewertung geändert">veraltet</span>' : ''}</div>
+      ${stale ? '<span class="badge pending" title="Der PR hat sich seit der Bewertung geändert">veraltet</span>' : ''}
+      <span class="mu small" title="${esc(new Date(a.at).toLocaleString('de-DE'))}">🔍 ${rel(a.at)}</span></div>
+    <span class="${open ? '' : 'clamp'}">${esc(a.summary)}</span>
     ${open ? `<div class="why"><b>Begründung</b>${esc(a.reasoning)}${a.plan ? `<b>Plan für Claude</b>${esc(a.plan)}` : ''}</div>` : ''}
-    <div class="row">
-      ${primary ? `<button class="pri sm" data-a="act" data-act="${primary[0]}" data-key="${esc(m.key)}">✓ ${esc(primary[1])}</button>` : ''}
-      ${others.map(([act, label]) => `<button class="sm" data-a="act" data-act="${act}" data-key="${esc(m.key)}"
-          data-confirm="${esc(`Die KI empfiehlt „${VERDICT_LABEL[a.verdict!]}“. Trotzdem „${label}“ ausführen?`)}">${esc(label)}</button>`).join('')}
-      <button class="sm" data-a="why" data-key="${esc(m.key)}">${open ? 'Details ▾' : 'Details ▸'}</button>
-      <button class="sm" data-a="assess" data-key="${esc(m.key)}">Neu bewerten</button>
-    </div></div>`;
+  </div>`;
 }
 
-function renderManualCard(m: Manual): string {
-  const canAssess = !m.assessment && !m.assessing && !m.busy && m.kind !== 'unknown';
-  return `<div class="card mcard"><div class="row"><span>🛑</span>
-      <span style="flex:1;white-space:pre-line"><b>${esc(m.repo.split('/')[1] ?? m.repo)}</b> – ${esc(m.text)}</span>
-      ${m.url ? `<a href="${esc(m.url)}" target="_blank">Öffnen</a>` : ''}
-      ${canAssess ? `<button class="sm pri" data-a="assess" data-key="${esc(m.key)}">🔍 KI bewerten</button>` : ''}
-      <button class="sm" data-a="release" data-key="${esc(m.key)}">Automatik freigeben</button></div>
-    ${renderAssessment(m)}</div>`;
+function renderManualTile(m: Manual, s: Status): string {
+  const a = m.assessment;
+  const repoName = m.repo.split('/')[1] ?? m.repo;
+  const repo = s.repos.find((r) => r.fullName === m.repo);
+  const pr = m.pr ? repo?.prs.find((p: any) => p.number === m.pr!.number) : null;
+  const pkg = m.kind === 'alert' ? m.key.split(':').slice(3).join(':') : '';
+  const alerts = pkg ? (repo?.alerts ?? []).filter((x: any) => x.pkg === pkg) : [];
+  const chip = m.kind === 'pr' && m.pr ? `PR #${m.pr.number}` : m.kind === 'alert' ? 'Alert' : 'Fall';
+  const subject = pr ? `${ciBadge(pr.ci)} ${esc(pr.title)}` : pkg ? `<b>${esc(pkg)}</b> ${sevBadges(alerts)}` : '';
+  const tone = a?.verdict ? `tv-${a.verdict}` : 'bad';
+
+  const valid = a?.verdict && !a.error && !m.busy && !m.assessing;
+  const acts = actionsFor(m);
+  const recommended = valid ? VERDICT_ACTION[a!.verdict!] : undefined;
+  const primary = acts.find(([act]) => act === recommended);
+  const others = valid ? acts.filter(([act]) => act !== recommended) : [];
+  const canAssess = !m.busy && !m.assessing && m.kind !== 'unknown';
+  const confirmOther = (label: string) => `Die KI empfiehlt „${VERDICT_LABEL[a!.verdict!]}“. Trotzdem „${label}“ ausführen?`;
+
+  return `<div class="t mt ${tone}">
+    <div class="t-head"><span class="t-title">${esc(repoName)}</span>
+      ${m.url ? `<a class="chip" href="${esc(m.url)}" target="_blank" title="Auf GitHub öffnen">${chip} ↗</a>` : `<span class="chip">${chip}</span>`}</div>
+    <div class="headline">🛑 ${esc(manualHeadline(m.text))}</div>
+    ${subject ? `<div class="subject">${subject}</div>` : ''}
+    <div class="mu small clamp" title="${esc(m.text)}">${esc(m.text)}</div>
+    ${renderAssessment(m)}
+    <div class="actions">
+      ${primary ? `<button class="pri sm" data-a="act" data-act="${primary[0]}" data-key="${esc(m.key)}">✓ ${esc(primary[1])}</button>` : ''}
+      ${others.map(([act, label]) => `<button class="sm" data-a="act" data-act="${act}" data-key="${esc(m.key)}"
+          data-confirm="${esc(confirmOther(label))}">${esc(label)}</button>`).join('')}
+      ${valid ? `<button class="sm" data-a="why" data-key="${esc(m.key)}">${openAssess.has(m.key) ? 'Details ▾' : 'Details ▸'}</button>` : ''}
+      ${canAssess ? `<button class="sm ${a ? '' : 'pri'}" data-a="assess" data-key="${esc(m.key)}">${a ? (a.error ? 'Erneut bewerten' : 'Neu bewerten') : '🔍 KI bewerten'}</button>` : ''}
+      <button class="sm" data-a="release" data-key="${esc(m.key)}">Automatik freigeben</button>
+    </div>
+  </div>`;
 }
 
 function renderMain(s: Status): string {
@@ -329,72 +430,68 @@ function renderMain(s: Status): string {
 
   const localOn = !!s.config.localCheck;
   const localStale = localOn ? repos.flatMap((r) => (r.local ?? []).filter((l: LocalClone) => l.behind > 0 || l.error)) : [];
-  const visible = onlyProblems
-    ? repos.filter((r) => r.alerts.length || r.prs.some((p: any) => p.ci !== 'success') || r.error || r.alertsEnabled === false || r.securityFixesEnabled === false
-      || (localOn && (r.local ?? []).some((l: LocalClone) => l.behind > 0 || l.error)))
-    : repos;
+  const inWork = (s.running ? 1 : 0) + s.queue.length + (s.assessRunning ? 1 : 0) + s.assessQueue.length;
+  const visible = (onlyProblems ? repos.filter((r) => repoTone(r, s) !== 'ok') : [...repos])
+    .sort((a, b) => repoScore(b, s) - repoScore(a, s) || a.name.localeCompare(b.name));
 
-  const rows = visible.map((r) => {
-    const open = expanded.has(r.fullName);
-    const lastEv = s.history.find((h) => h.repo === r.name);
-    const dep = r.alertsEnabled === false || r.securityFixesEnabled === false
-      ? '<span class="badge failure">aus</span>' : r.alertsEnabled ? '<span class="badge success">aktiv</span>' : '<span class="mu">?</span>';
-    return `<tr class="repo" data-a="toggle" data-repo="${esc(r.fullName)}">
-      <td>${open ? '▾' : '▸'} <b>${esc(r.name)}</b> ${r.private ? '<span class="mu">🔒</span>' : ''} ${r.error ? '<span class="failure">⚠</span>' : ''}</td>
-      <td>${dep}</td><td>${sevBadges(r.alerts)}</td><td>${prBadges(r.prs)}</td>${localOn ? `<td>${localBadges(r)}</td>` : ''}
-      <td class="mu">${lastEv ? `${TYPE_ICON[lastEv.type] ?? ''} ${esc(lastEv.text.slice(0, 70))} · ${rel(lastEv.time)}` : '–'}</td></tr>
-      ${open ? renderRepoDetail(r, s) : ''}`;
-  }).join('');
+  const kpi = (value: number, label: string, cls: string, hot = value > 0) =>
+    `<div class="kpi ${hot ? 'hot' : ''}"><b class="${hot ? cls : 'mu'}">${value}</b><span>${label}</span></div>`;
 
-  const manual = s.manual.map(renderManualCard).join('');
+  const manual = s.manual.map((m) => renderManualTile(m, s)).join('');
   const unassessed = s.manual.filter((m) => (!m.assessment || m.assessment.error) && !m.assessing && !m.busy && m.kind !== 'unknown').length;
 
-  const waiting = s.queue.length + s.assessQueue.length;
   const work = [
-    s.running ? `<div class="card row"><span class="badge pending">🤖 läuft seit ${rel(s.running.startedAt).replace('vor ', '')}</span><b>${esc(s.running.repo)}</b> ${esc(s.running.title)}</div>` : '',
-    s.assessRunning ? `<div class="card row"><span class="badge pending">🔍 bewertet seit ${rel(s.assessRunning.startedAt).replace('vor ', '')}</span><b>${esc(s.assessRunning.repo)}</b> ${esc(s.assessRunning.title)}</div>` : '',
-    waiting ? `<div class="row"><span class="mu">${s.queue.length} Reparatur(en) und ${s.assessQueue.length} Bewertung(en) in Warteschlange</span><button class="sm" data-a="cancel-queue">Warteschlangen leeren</button></div>` : '',
+    s.running ? `<div class="t warn"><div class="t-head"><span class="t-title">🤖 Claude repariert</span><span class="chip">seit ${rel(s.running.startedAt).replace('vor ', '')}</span></div>
+      <div><b>${esc(s.running.repo.split('/')[1])}</b> · ${esc(s.running.title)}</div></div>` : '',
+    s.assessRunning ? `<div class="t warn"><div class="t-head"><span class="t-title">🔍 KI bewertet</span><span class="chip">seit ${rel(s.assessRunning.startedAt).replace('vor ', '')}</span></div>
+      <div><b>${esc(s.assessRunning.repo.split('/')[1])}</b> · ${esc(s.assessRunning.title)}</div></div>` : '',
+    s.queue.length + s.assessQueue.length ? `<div class="t"><div class="t-head"><span class="t-title">⏳ Warteschlange</span></div>
+      <div>${s.queue.length} Reparatur(en) · ${s.assessQueue.length} Bewertung(en)</div>
+      <div class="actions"><button class="sm" data-a="cancel-queue">Warteschlangen leeren</button></div></div>` : '',
   ].join('');
 
-  const hist = s.history.slice(0, 40).map((h) => `<div class="item"><time title="${esc(new Date(h.time).toLocaleString('de-DE'))}">${rel(h.time)}</time>
+  const histItems = s.history.slice(0, histAll ? 100 : 12);
+  const hist = histItems.map((h) => `<div class="item"><time title="${esc(new Date(h.time).toLocaleString('de-DE'))}">${rel(h.time)}</time>
       <span>${TYPE_ICON[h.type] ?? ''}</span><span><b>${esc(h.repo)}</b> ${esc(h.text)} ${h.url ? `<a href="${esc(h.url)}" target="_blank">↗</a>` : ''}</span></div>`).join('')
     || '<div class="mu">Noch keine Ereignisse.</div>';
 
   return `
     ${toast ? `<div class="toast ${toast.err ? 'err' : ''}">${esc(toast.text)}</div>` : ''}
-    <div class="row head"><h1>🛡️ Dependency-Wächter</h1>
+    <div class="row head"><div><h1>🛡️ Dependency-Wächter</h1>
+        <div class="mu small">${esc(s.config.owner)} · ${repos.length} Repos · gh ${s.tools.gh ? '✓' : '✗'} · Claude ${s.tools.claude ? '✓' : '✗'}
+        ${!s.initialized ? ' · <b>Erster Scan: Automatik startet danach</b>' : ''}</div></div>
       <div class="row">
-        <span class="mu">${s.scanning ? '⏳ Scan läuft…' : `Scan ${rel(s.lastScanAt)} · nächster ${rel(s.nextScanAt)}`}</span>
+        <span class="mu small">${s.scanning ? '⏳ Scan läuft…' : `Scan ${rel(s.lastScanAt)} · nächster ${rel(s.nextScanAt)}`}</span>
         <button class="pri" data-a="scan" ${s.scanning ? 'disabled' : ''}>Jetzt prüfen</button>
-        <button data-a="settings">${showSettings ? 'Einstellungen schließen' : 'Einstellungen'}</button>
+        <button data-a="settings">${showSettings ? 'Einstellungen schließen' : '⚙ Einstellungen'}</button>
       </div></div>
-    <div class="mu">${esc(s.config.owner)} · ${repos.length} Repos · gh: ${s.tools.gh ? esc(s.tools.ghUser) : '✗'} · Claude: ${s.tools.claude ? esc(s.tools.claudeVersion) : '✗'}
-      ${!s.initialized ? ' · <b>Erster Scan: Automatik startet danach</b>' : ''}</div>
     ${warns.map((w) => `<div class="warn">${w}</div>`).join('')}
     <div id="dw-settings-slot"></div>
-    <div class="tiles">
-      <div class="tile"><b class="critical">${cnt('critical')}</b><span>Kritisch</span></div>
-      <div class="tile"><b class="high">${cnt('high')}</b><span>Hoch</span></div>
-      <div class="tile"><b class="medium">${cnt('medium') + cnt('low')}</b><span>Mittel / Niedrig</span></div>
-      <div class="tile"><b class="success">${prs.filter((p) => p.ci === 'success').length}</b><span>PRs grün</span></div>
-      <div class="tile"><b class="failure">${prs.filter((p) => p.ci === 'failure').length}</b><span>PRs rot</span></div>
-      <div class="tile"><b class="pending">${prs.filter((p) => p.ci === 'pending').length + (s.running ? 1 : 0) + s.queue.length + (s.assessRunning ? 1 : 0) + s.assessQueue.length}</b><span>In Arbeit</span></div>
-      <div class="tile"><b>${s.manual.length}</b><span>Braucht dich</span></div>
-      ${localOn ? `<div class="tile"><b class="${localStale.length ? 'pending' : 'success'}">${localStale.length}</b><span>Lokal veraltet</span></div>` : ''}
+    <div class="kpis">
+      ${kpi(cnt('critical'), 'Kritisch', 'critical')}
+      ${kpi(cnt('high'), 'Hoch', 'high')}
+      ${kpi(cnt('medium') + cnt('low'), 'Mittel / Niedrig', 'medium')}
+      ${kpi(prs.length, `Offene PRs${prs.length ? ` · ${prs.filter((p) => p.ci === 'failure').length} rot` : ''}`, 'pending')}
+      ${kpi(s.manual.length, 'Braucht dich', 'failure')}
+      ${kpi(inWork, 'In Arbeit', 'pending')}
+      ${localOn ? kpi(localStale.length, 'Lokal veraltet', 'pending') : ''}
     </div>
-    ${work}
-    ${manual ? `<div class="row head"><h2>Braucht deine Prüfung</h2>
-        ${unassessed ? `<button class="sm" data-a="assess-all">🔍 Alle bewerten (${unassessed})</button>` : ''}</div>${manual}` : ''}
-    <div class="row head"><h2>Repositories</h2>
+    ${work ? `<div class="sec"><h2>Läuft gerade</h2></div><div class="grid w">${work}</div>` : ''}
+    ${manual ? `<div class="sec"><h2>Braucht deine Prüfung <span class="count">${s.manual.length}</span></h2>
+        ${unassessed ? `<button class="sm" data-a="assess-all">🔍 Alle bewerten (${unassessed})</button>` : ''}</div>
+      <div class="grid m">${manual}</div>` : ''}
+    <div class="sec"><h2>Repositories <span class="count">${visible.length}${onlyProblems ? ` von ${repos.length}` : ''}</span></h2>
       <div class="row filter">
         ${disabled.length ? `<button class="sm" data-a="enable-all">Dependabot in ${disabled.length} Repo(s) aktivieren</button>` : ''}
         ${localOn ? '<button class="sm" data-a="local-check">Lokale Kopien prüfen</button>' : ''}
         <button class="sm ${!onlyProblems ? 'on' : ''}" data-a="filter" data-v="all">Alle</button>
         <button class="sm ${onlyProblems ? 'on' : ''}" data-a="filter" data-v="problems">Nur mit Handlungsbedarf</button>
       </div></div>
-    <table><thead><tr><th>Repo</th><th>Dependabot</th><th>Alerts</th><th>Update-PRs</th>${localOn ? '<th title="Lokale Kopien auf dem Server im Vergleich zu GitHub">Lokal</th>' : ''}<th>Letztes Ereignis</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="${localOn ? 6 : 5}" class="mu">${s.lastScanAt ? 'Keine Repos.' : 'Noch kein Scan abgeschlossen…'}</td></tr>`}</tbody></table>
-    <h2>Verlauf</h2><div class="hist">${hist}</div>`;
+    <div class="grid r">${visible.map((r) => renderRepoTile(r, s)).join('')
+      || `<div class="mu">${s.lastScanAt ? (onlyProblems ? '✓ Kein Repo mit Handlungsbedarf.' : 'Keine Repos.') : 'Noch kein Scan abgeschlossen…'}</div>`}</div>
+    <div class="sec"><h2>Verlauf</h2>
+      ${s.history.length > 12 ? `<button class="sm" data-a="hist-more">${histAll ? 'Weniger anzeigen' : 'Mehr anzeigen'}</button>` : ''}</div>
+    <div class="card hist">${hist}</div>`;
 }
 
 function renderSettings(c: any): string {
@@ -413,6 +510,7 @@ function renderSettings(c: any): string {
     ${num('alertGraceHours', 'Alerts: Dependabot Vorlauf (Std)')}${num('maxAttempts', 'Max. Versuche pro PR/Alert')}
     ${num('maxTurns', 'Max. Turns pro Lauf', 5)}${num('claudeTimeoutMin', 'Timeout pro Lauf (Min)', 5)}
     ${txt('claudeModel', 'Modell', 'Standard')}${txt('claudeBin', 'Pfad zu claude')}${txt('ghBin', 'Pfad zu gh')}${txt('workDir', 'Arbeitsordner')}
+    ${chk('deleteChats', 'Claude-Chats nach Abschluss löschen')}
     <h3>Lokale Kopien auf dem Server</h3>
     ${chk('localCheck', 'Mit GitHub vergleichen und anzeigen')}${txt('localRoots', 'Suchordner (Komma-getrennt)', '/root')}
     <h3>Pushover</h3>
@@ -503,7 +601,8 @@ const TIPS: Record<string, string> = {
     + 'ohne eigene Commits – dabei kann nichts verloren gehen.',
   'cancel-queue': 'Entfernt alle wartenden Claude-Reparaturen und KI-Bewertungen aus den Warteschlangen. '
     + 'Ein gerade laufender Auftrag wird nicht abgebrochen.',
-  'filter:all': 'Zeigt alle Repos in der Liste.',
+  'filter:all': 'Zeigt alle Repos – Kacheln mit Problemen stehen immer vorne.',
+  'hist-more': 'Zeigt mehr bzw. weniger Einträge im Verlauf (bis zu 100).',
   'filter:problems': 'Zeigt nur Repos mit Handlungsbedarf: offene Alerts, nicht grüne PRs, Scan-Fehler, ausgeschaltetes Dependabot '
     + 'oder eine lokale Kopie, die hinter GitHub liegt.',
   save: 'Speichert die Einstellungen. Pushover-Schlüssel werden nur überschrieben, wenn du ein Feld neu ausfüllst.',
@@ -652,6 +751,10 @@ async function onClick(ev: Event) {
     case 'cancel-queue':
       await call('POST', '/cancel-queue');
       await refresh();
+      break;
+    case 'hist-more':
+      histAll = !histAll;
+      render();
       break;
     case 'filter':
       onlyProblems = d.v === 'problems';

@@ -20,7 +20,7 @@ Ein Tab in CloudCLI UI (claudecodeui), der alle GitHub-Repos eines Kontos auf Si
 
 Beim **ersten Scan** wird nur bestandsaufgenommen, ohne zu mergen und ohne Claude zu starten. Die Automatik beginnt ab dem zweiten Scan, also nach dem ersten Intervall oder wenn du „Jetzt prüfen“ klickst.
 
-Im Dashboard siehst du Kacheln (Alerts nach Schweregrad, PR-Status, laufende Claude-Aufträge), die Liste „Braucht deine Prüfung“, eine Tabelle aller Repos mit aufklappbaren Details sowie den Verlauf. Jeder PR in der Repo-Liste hat einen Knopf **Mergen**. Bei roter CI heißt er „Trotzdem mergen“ und fragt vorher nach. Bei Konflikten heißt er „Konflikte lösen & mergen“: Claude löst die Konflikte, danach wird bei grüner CI gemergt. Dazu kommen die Knöpfe „Claude reparieren lassen“ und „Automatik freigeben“. Repos, in denen Dependabot ausgeschaltet ist, lassen sich per Knopf aktivieren.
+Das Dashboard ist in Kacheln aufgebaut. Oben stehen die Kennzahlen: Alerts nach Schweregrad, offene PRs, „Braucht dich“, „In Arbeit“ und „Lokal veraltet“. Darunter folgen laufende Aufträge und die Prüffälle. Jeder Prüffall ist eine eigene Kachel mit kurzer Problem-Überschrift, KI-Bewertung und Knöpfen. Danach kommen die Repos als Kacheln: Der farbige Rand zeigt den Zustand (rot: Handlungsbedarf, gelb: offen, grün: alles in Ordnung), und Repos mit Problemen stehen vorne. Ein Klick klappt ein Repo auf: Pull Requests, Sicherheits-Alerts und lokale Kopien erscheinen in drei Feldern nebeneinander. Ganz unten steht der Verlauf. Jeder PR in der Repo-Liste hat einen Knopf **Mergen**. Bei roter CI heißt er „Trotzdem mergen“ und fragt vorher nach. Bei Konflikten heißt er „Konflikte lösen & mergen“: Claude löst die Konflikte, danach wird bei grüner CI gemergt. Dazu kommen die Knöpfe „Claude reparieren lassen“ und „Automatik freigeben“. Repos, in denen Dependabot ausgeschaltet ist, lassen sich per Knopf aktivieren.
 
 Fährst du mit der Maus über einen Knopf (oder springst mit der Tab-Taste darauf), erklärt ein kurzes Pop-up, was der Knopf genau tut.
 
@@ -74,7 +74,7 @@ Manuell geht es auch: den Ordner nach `~/.claude-code-ui/plugins/dependency-waec
 ## Daten
 
 - Einstellungen und Zustand: `~/.local/share/dependency-waechter/` (`config.json` mit Rechten 600, `state.json`)
-- Arbeitskopien für Claude: `~/.local/share/dependency-waechter/work/`. Die Claude-Sitzungen dieser Läufe erscheinen deshalb auch als Projekte in CloudCLI und lassen sich dort nachlesen.
+- Arbeitskopien für Claude: `~/.local/share/dependency-waechter/work/`. Während ein Lauf arbeitet, erscheint sein Chat als Projekt in CloudCLI. Ist der Lauf abgeschlossen, löscht der Wächter den Chat samt leerem Projektordner. Beim Start räumt er außerdem Chats früherer Läufe auf, aber nur Projektordner unterhalb seines eigenen Arbeitsordners. Abschalten lässt sich das unter *Einstellungen → Claude-Chats nach Abschluss löschen*. Das Ergebnis jedes Laufs steht weiterhin im Verlauf und als Kommentar im PR.
 
 ## Sicherheitsrahmen für Claude
 
