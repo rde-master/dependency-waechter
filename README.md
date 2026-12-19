@@ -37,6 +37,26 @@ Unter „Braucht deine Prüfung“ hat jeder Fall den Knopf **🔍 KI bewerten**
 
 Zu jeder Bewertung gibt es die Einschätzung des Risikos, eine Kurzfassung und unter **Details** die Begründung und den Plan. Aktionen, die nicht der Empfehlung entsprechen, fragen vorher nach. Ändert sich ein PR nach der Bewertung, wird sie als „veraltet“ markiert. Bewertungen laufen in einer eigenen Warteschlange und einer eigenen Arbeitskopie (`work/_bewertung/`) und warten nicht auf laufende Reparaturen. Scheitert ein ausgelöster Auftrag, landet der Fall wieder unter „Braucht deine Prüfung“.
 
+## Prompts bearbeiten
+
+Über den Knopf **Prompts** oben rechts öffnest du den Prompt-Editor. Dort legst du fest, welche Anweisungen Claude bekommt:
+
+| Vorlage | Wofür |
+|---|---|
+| Gemeinsame Regeln | Arbeitsweise und Grenzen, die über `{{rules}}` in jedem Reparatur-Prompt stehen |
+| PR mit roter CI reparieren · Merge-Konflikte lösen · PR ohne CI lokal prüfen | Reparatur von Update-PRs |
+| Alert beheben (mit / ohne Fix-Version) | Sicherheitswarnungen ohne Dependabot-PR |
+| KI-Bewertung eines PRs / eines Alerts | Die lesende Prüfung unter „Braucht deine Prüfung“ |
+
+- **Platzhalter** wie `{{repo}}`, `{{branch}}`, `{{ciLog}}` oder `{{alerts}}` füllt der Wächter beim Lauf aus. Ein Klick auf einen Platzhalter fügt ihn an der Cursorposition ein. Unbekannte Platzhalter werden angezeigt und bleiben unverändert im Text.
+- **Unverzichtbares fügt der Wächter selbst an.** Fehlen `{{hint}}` (der freigegebene Plan aus der KI-Bewertung) oder `{{context}}` (die Falldaten der Bewertung), werden sie trotzdem angehängt. An jeden Reparatur-Prompt hängt der Wächter außerdem einen festen, nicht bearbeitbaren Pflichtteil an: kein `git commit`/`git push` und als letzte Zeile `ERGEBNIS: ERFOLG` oder `ERGEBNIS: FEHLGESCHLAGEN`. Bei Bewertungen gibt der Wächter die Antwortform (JSON) fest vor. Auch ein verbogener Prompt kann also nichts am Ablauf kaputt machen.
+- Angepasste Vorlagen sind markiert. **Auf Standard zurücksetzen** löscht die Anpassung. Danach gelten Verbesserungen am Standardtext aus neuen Plugin-Versionen wieder automatisch.
+- Änderungen gelten ab dem nächsten Claude-Lauf. Gespeichert werden nur die Abweichungen vom Standard, in `prompts.json`.
+
+### CLAUDE.md
+
+Eine zentrale CLAUDE.md legt der Wächter nicht an. Claude liest bei jedem Lauf die CLAUDE.md **des jeweiligen Repos** (die Regeln fordern das ausdrücklich), dazu wie immer `~/.claude/CLAUDE.md` und CLAUDE.md-Dateien in übergeordneten Ordnern. Soll etwas für alle Läufe des Wächters gelten, aber nicht für deine eigene Arbeit in den Projekten, schreibst du es am besten in die Vorlage „Gemeinsame Regeln“. Alternativ legst du eine Datei `~/.local/share/dependency-waechter/work/CLAUDE.md` an. Sie liegt über allen Arbeitskopien und wird deshalb von jedem Lauf mitgelesen.
+
 ## Lokale Kopien auf dem Server
 
 Merges auf GitHub aktualisieren deine lokalen Klone nicht. Deshalb sucht der Wächter bei jedem Scan in den Suchordnern (Standard: Home-Verzeichnis, 2 Ebenen tief, ohne versteckte Ordner) nach Klonen deiner Repos. Er führt dort `git fetch` aus und zeigt in der Spalte **Lokal** den Stand an:
@@ -73,7 +93,7 @@ Manuell geht es auch: den Ordner nach `~/.claude-code-ui/plugins/dependency-waec
 
 ## Daten
 
-- Einstellungen und Zustand: `~/.local/share/dependency-waechter/` (`config.json` mit Rechten 600, `state.json`)
+- Einstellungen und Zustand: `~/.local/share/dependency-waechter/` (`config.json` mit Rechten 600, `state.json`, angepasste Prompts in `prompts.json`)
 - Arbeitskopien für Claude: `~/.local/share/dependency-waechter/work/`. Die Claude-Läufe des Wächters speichern keinen Chat (`--no-session-persistence`). Deshalb erscheinen die Arbeitsordner nicht als Projekte „rde-master__…“ in CloudCLI. Das Ergebnis jedes Laufs steht im Verlauf und als Kommentar im PR. Leere Projektordner, die Claude trotzdem anlegt, entfernt der Wächter nach dem Lauf, ebenso beim Start alte Chats früherer Versionen. Wer die Chats sehen möchte, schaltet *Einstellungen → Chats der Läufe behalten* ein. Dann erscheinen die Projekte wieder in CloudCLI und bleiben dort.
 
 ## Sicherheitsrahmen für Claude

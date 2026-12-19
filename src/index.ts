@@ -171,6 +171,22 @@ const CSS = `
 .dw .panel{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:10px 12px}
 .dw .panel h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mu)}
 .dw .entry{padding:8px 0;border-top:1px solid var(--bd);display:flex;flex-direction:column;gap:5px}.dw .panel h4+.entry{border-top:0}
+.dw .pe{display:grid;grid-template-columns:230px 1fr;gap:14px;padding:12px 14px}
+@media (max-width:760px){.dw .pe{grid-template-columns:1fr}}
+.dw .pe-list{display:flex;flex-direction:column;gap:3px}
+.dw .pe-list h4{margin:8px 0 2px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mu)}.dw .pe-list h4:first-child{margin-top:0}
+.dw .pe-list button{text-align:left;display:flex;justify-content:space-between;gap:6px;align-items:center;background:var(--bg)}
+.dw .pe-list button.on{border-color:var(--ac);color:var(--ac)}
+.dw .pe-ed{display:flex;flex-direction:column;gap:8px;min-width:0}
+.dw .pe-ed textarea{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;width:100%;min-height:340px;resize:vertical;
+  padding:8px 10px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);tab-size:2}
+.dw .pe-ed textarea:focus{outline:none;border-color:var(--ac)}
+.dw .pe-vars{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.dw .pe-vars button{font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:1px 7px;border-radius:10px;background:var(--bg)}
+.dw .pe-tail{white-space:pre-wrap;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mu);
+  background:var(--bg);border:1px dashed var(--bd);border-radius:6px;padding:6px 10px;margin:0}
+.dw .pe-warn{color:var(--pend);font-size:12px}.dw .pe-warn:empty{display:none}
+.dw .dot-c{color:var(--ac);font-size:11px;white-space:nowrap}.dw .dot-d{color:var(--pend);font-size:11px;white-space:nowrap}
 .dw .r-niedrig{color:var(--ok)}.dw .r-mittel{color:var(--pend)}.dw .r-hoch{color:var(--bad)}
 `;
 
@@ -182,6 +198,16 @@ let last: Status | null = null;
 const expanded = new Set<string>();
 const openAssess = new Set<string>();
 let showSettings = false;
+let showPrompts = false;
+
+interface PromptT {
+  key: string; group: string; title: string; description: string; vars: { name: string; desc: string }[];
+  default: string; text: string; custom: boolean; fixedTail: string;
+}
+let prompts: PromptT[] | null = null;
+let promptKey = 'rules';
+/** Ungespeicherte Änderungen je Vorlage (überleben das Wechseln zwischen Vorlagen) */
+const promptDrafts: Record<string, string> = {};
 let onlyProblems = false;
 let histAll = false;
 let toast: { text: string; err: boolean } | null = null;
@@ -505,10 +531,12 @@ function renderMain(s: Status): string {
       <div class="row">
         <span class="mu small">${s.scanning ? `${HG()} Scan läuft…` : `Scan ${rel(s.lastScanAt)} · nächster ${rel(s.nextScanAt)}`}</span>
         <button class="pri" data-a="scan" ${s.scanning ? 'disabled' : ''}>Jetzt prüfen</button>
+        <button data-a="prompts">${showPrompts ? 'Prompts schließen' : 'Prompts'}</button>
         <button data-a="settings">${showSettings ? 'Einstellungen schließen' : 'Einstellungen'}</button>
       </div></div>
     ${warns.map((w) => `<div class="warn">${w}</div>`).join('')}
     <div id="dw-settings-slot"></div>
+    <div id="dw-prompts-slot"></div>
     <div class="kpis">
       ${kpi(cnt('critical'), 'Kritisch', 'critical')}
       ${kpi(cnt('high'), 'Hoch', 'high')}
@@ -567,6 +595,84 @@ function renderSettings(c: any): string {
     </div></form></div>`;
 }
 
+// ── Prompt-Editor ──────────────────────────────────────────────────────
+
+/** {{rules}} gibt es nur in Reparatur-Vorlagen (Bewertungen arbeiten nur lesend) */
+const withRules = (p: PromptT) => p.group === 'Reparatur' && p.key !== 'rules';
+
+function promptVarNames(p: PromptT): Set<string> {
+  return new Set([...p.vars.map((v) => v.name), ...(withRules(p) ? ['rules'] : [])]);
+}
+
+function unknownVars(p: PromptT, text: string): string[] {
+  const known = promptVarNames(p);
+  return [...new Set([...text.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]))].filter((n) => !known.has(n));
+}
+
+function promptWarn(p: PromptT, text: string): string {
+  const u = unknownVars(p, text);
+  return u.length ? `Unbekannte Platzhalter bleiben unverändert im Text: ${u.map((n) => `{{${n}}}`).join(', ')}` : '';
+}
+
+function renderPromptsInner(): string {
+  if (!prompts) return '<div class="mu">Lade Vorlagen…</div>';
+  const p = prompts.find((x) => x.key === promptKey) ?? prompts[0];
+  const text = promptDrafts[p.key] ?? p.text;
+  const dirty = p.key in promptDrafts;
+  const groups = [...new Set(prompts.map((x) => x.group))];
+  const list = groups.map((g) => `<h4>${esc(g)}</h4>${prompts!.filter((x) => x.group === g).map((x) => `
+      <button class="sm ${x.key === p.key ? 'on' : ''}" data-a="prompt-pick" data-key="${esc(x.key)}" data-tip="${esc(x.description)}">
+        <span>${esc(x.title)}</span>${x.key in promptDrafts ? '<span class="dot-d">● ungespeichert</span>' : x.custom ? '<span class="dot-c">angepasst</span>' : ''}</button>`).join('')}`).join('');
+  const vars = [...p.vars, ...(withRules(p) ? [{ name: 'rules', desc: 'Die Vorlage „Gemeinsame Regeln“' }] : [])]
+    .filter((v, i, a) => a.findIndex((w) => w.name === v.name) === i);
+  return `<div class="pe-list">${list}</div>
+    <div class="pe-ed">
+      <div class="t-head"><div><div class="headline">${esc(p.title)} ${p.custom ? '<span class="chip">angepasst</span>' : '<span class="chip">Standard</span>'}</div>
+        <div class="mu small">${esc(p.description)}</div></div></div>
+      ${vars.length ? `<div class="pe-vars"><span class="mu small">Platzhalter einfügen:</span>${vars.map((v) =>
+        `<button type="button" data-a="pvar" data-v="${esc(v.name)}" data-tip="${esc(v.desc)}">{{${esc(v.name)}}}</button>`).join('')}</div>` : ''}
+      <textarea id="dw-ptext" spellcheck="false" data-key="${esc(p.key)}">${esc(text)}</textarea>
+      <div class="pe-warn" id="dw-pwarn">${esc(promptWarn(p, text))}</div>
+      ${p.fixedTail ? `<div><div class="mu small">Wird immer angehängt (nicht bearbeitbar – der Wächter braucht das zum Auswerten):</div>
+        <pre class="pe-tail">${esc(p.fixedTail)}</pre></div>` : ''}
+      ${p.group === 'Bewertung' ? '<div class="mu small">Die Antwortform (Empfehlung, Risiko, Begründung, Plan) gibt der Wächter fest vor; erlaubte Empfehlungen werden im Code geprüft.</div>' : ''}
+      <div class="row">
+        <button type="button" class="pri" data-a="prompt-save" ${dirty ? '' : 'disabled'}>Speichern</button>
+        <button type="button" data-a="prompt-discard" ${dirty ? '' : 'disabled'}>Änderungen verwerfen</button>
+        <button type="button" data-a="prompt-reset" ${p.custom || dirty ? '' : 'disabled'}>Auf Standard zurücksetzen</button>
+        <span class="mu small">Gilt ab dem nächsten Claude-Lauf · gespeichert in ${esc(last?.dataDir ?? '')}/prompts.json</span>
+      </div>
+    </div>`;
+}
+
+function renderPromptsPanel() {
+  const el = root?.querySelector('#dw-prompts') as HTMLElement | null;
+  if (!el) return;
+  const ta = el.querySelector('#dw-ptext') as HTMLTextAreaElement | null;
+  const keep = ta && document.activeElement === ta && ta.dataset.key === promptKey
+    ? { a: ta.selectionStart, b: ta.selectionEnd, top: ta.scrollTop } : null;
+  el.innerHTML = renderPromptsInner();
+  if (keep) {
+    const n = el.querySelector('#dw-ptext') as HTMLTextAreaElement;
+    n.focus(); n.setSelectionRange(keep.a, keep.b); n.scrollTop = keep.top;
+  }
+}
+
+async function loadPrompts() {
+  const r = await call('GET', '/prompts');
+  if (r?.ok) { prompts = r.prompts; renderPromptsPanel(); }
+}
+
+function onPromptInput(ta: HTMLTextAreaElement) {
+  const p = prompts?.find((x) => x.key === ta.dataset.key);
+  if (!p) return;
+  const wasDirty = p.key in promptDrafts;
+  if (ta.value === p.text) delete promptDrafts[p.key]; else promptDrafts[p.key] = ta.value;
+  const isDirty = p.key in promptDrafts;
+  if (wasDirty !== isDirty) renderPromptsPanel();
+  else (root!.querySelector('#dw-pwarn') as HTMLElement).textContent = promptWarn(p, ta.value);
+}
+
 function render() {
   if (!root || !last) {
     if (root) root.querySelector('.dw-main')!.innerHTML = '<div class="mu">Lade…</div>';
@@ -575,12 +681,25 @@ function render() {
   const main = root.querySelector('.dw-main') as HTMLElement;
   // Einstellungsformular beim Neuzeichnen erhalten (Eingaben nicht verlieren)
   const form = root.querySelector('#dw-form')?.closest('.card') as HTMLElement | null;
+  const pe = root.querySelector('#dw-prompts') as HTMLElement | null;
+  const peFocus = pe?.contains(document.activeElement) ? document.activeElement as HTMLTextAreaElement : null;
+  const peSel = peFocus?.id === 'dw-ptext' ? [peFocus.selectionStart, peFocus.selectionEnd] : null;
   const scroll = root.scrollTop;
   main.innerHTML = renderMain(last);
   const slot = main.querySelector('#dw-settings-slot') as HTMLElement;
   if (showSettings) {
     if (form) slot.replaceWith(form);
     else slot.innerHTML = renderSettings(last.config);
+  }
+  // Prompt-Editor als Ganzes erhalten (Cursor, Scrollposition, Eingaben)
+  const pslot = main.querySelector('#dw-prompts-slot') as HTMLElement;
+  if (showPrompts) {
+    if (pe) pslot.replaceWith(pe);
+    else { pslot.outerHTML = '<div class="card pe" id="dw-prompts"></div>'; renderPromptsPanel(); }
+  }
+  if (peFocus?.isConnected) {
+    peFocus.focus({ preventScroll: true });
+    if (peSel) peFocus.setSelectionRange(peSel[0], peSel[1]);
   }
   root.scrollTop = scroll;
 }
@@ -647,6 +766,11 @@ const TIPS: Record<string, string> = {
   'hist-more': 'Zeigt mehr bzw. weniger Einträge im Verlauf (bis zu 100).',
   'filter:problems': 'Zeigt nur Repos mit Handlungsbedarf: offene Alerts, nicht grüne PRs, Scan-Fehler, ausgeschaltetes Dependabot '
     + 'oder eine lokale Kopie, die hinter GitHub liegt.',
+  prompts: 'Öffnet bzw. schließt den Prompt-Editor: Hier legst du fest, welche Anweisungen Claude für Reparaturen und KI-Bewertungen bekommt.',
+  'prompt-save': 'Speichert diese Vorlage. Sie gilt ab dem nächsten Claude-Lauf; laufende Aufträge behalten ihren Prompt.',
+  'prompt-discard': 'Verwirft die ungespeicherten Änderungen an dieser Vorlage und zeigt wieder den gespeicherten Stand.',
+  'prompt-reset': 'Löscht deine Anpassung und stellt den mitgelieferten Standardtext wieder her (mit Rückfrage). '
+    + 'Spätere Verbesserungen am Standard in neuen Plugin-Versionen gelten dann wieder automatisch.',
   save: 'Speichert die Einstellungen. Pushover-Schlüssel werden nur überschrieben, wenn du ein Feld neu ausfüllst.',
   'test-pushover': 'Speichert die Einstellungen und schickt eine Test-Nachricht mit der aktuellen Zusammenfassung an Pushover.',
   'act:fix:pr': 'Claude bekommt den Auftrag, diesen PR zu reparieren (CI-Fehler beheben, Konflikte lösen oder lokal bauen und testen) – '
@@ -660,6 +784,7 @@ const TIPS: Record<string, string> = {
 
 function tipFor(el: HTMLElement): string {
   const d = el.dataset;
+  if (d.a === 'pvar') return `Fügt {{${d.v}}} an der Cursorposition ein: ${d.tip ?? ''}`;
   if (d.tip) return d.tip;
   if (d.a === 'filter') return TIPS[`filter:${d.v}`] ?? '';
   if (d.a === 'act') {
@@ -720,6 +845,43 @@ async function onClick(ev: Event) {
       showSettings = !showSettings;
       render();
       break;
+    case 'prompts':
+      showPrompts = !showPrompts;
+      render();
+      if (showPrompts) await loadPrompts();
+      break;
+    case 'prompt-pick':
+      promptKey = d.key!;
+      renderPromptsPanel();
+      break;
+    case 'pvar': {
+      const ta = root!.querySelector('#dw-ptext') as HTMLTextAreaElement | null;
+      if (!ta) break;
+      const ins = `{{${d.v}}}`;
+      ta.focus();
+      ta.setRangeText(ins, ta.selectionStart, ta.selectionEnd, 'end');
+      onPromptInput(ta);
+      break;
+    }
+    case 'prompt-discard':
+      delete promptDrafts[promptKey];
+      renderPromptsPanel();
+      break;
+    case 'prompt-save':
+    case 'prompt-reset': {
+      const p = prompts?.find((x) => x.key === promptKey);
+      if (!p) break;
+      const reset = a === 'prompt-reset';
+      if (reset && !confirm(`„${p.title}“ auf den Standardtext zurücksetzen? Deine Anpassung geht verloren.`)) break;
+      const r = await call('POST', '/prompts', { key: p.key, text: reset ? null : promptDrafts[p.key] ?? p.text });
+      if (r?.ok) {
+        delete promptDrafts[p.key];
+        prompts = r.prompts;
+        renderPromptsPanel();
+        flash(reset ? 'Vorlage auf Standard zurückgesetzt' : 'Vorlage gespeichert');
+      }
+      break;
+    }
     case 'save': {
       const r = await call('POST', '/config', readForm());
       if (r?.ok) { showSettings = false; flash('Einstellungen gespeichert'); await refresh(); }
@@ -812,6 +974,10 @@ export function mount(container: HTMLElement, pluginApi: PluginAPI): void {
   tipEl = root.querySelector('.dw-tip');
   root.addEventListener('click', (ev) => { hideTip(); void onClick(ev); });
   root.addEventListener('mouseover', onTipOver);
+  root.addEventListener('input', (ev) => {
+    const t = ev.target as HTMLElement;
+    if (t.id === 'dw-ptext') onPromptInput(t as HTMLTextAreaElement);
+  });
   root.addEventListener('focusin', onTipOver);
   root.addEventListener('mouseleave', hideTip);
   root.addEventListener('focusout', hideTip);
@@ -819,6 +985,7 @@ export function mount(container: HTMLElement, pluginApi: PluginAPI): void {
   unsubCtx = api.onContextChange((ctx) => root?.classList.toggle('dark', ctx.theme === 'dark'));
   render();
   void refresh();
+  if (showPrompts) void loadPrompts();
   // beim Öffnen sofort prüfen, ob PRs inzwischen außerhalb gemergt/geschlossen wurden
   void call('POST', '/sync').then((r) => { if (r?.removed) void refresh(); });
   timer = setInterval(refresh, 10_000);

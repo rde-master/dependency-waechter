@@ -16,6 +16,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { PROMPTS, FIXED_TAIL, renderPrompt, type PromptKey, type PromptDef } from './prompts.js';
 
 // ── Typen ──────────────────────────────────────────────────────────────
 
@@ -803,69 +804,79 @@ function hintBlock(hint?: string): string {
     : '';
 }
 
-const RULES = `
-Regeln:
-- Lies zuerst CLAUDE.md und README (falls vorhanden), um Build- und Testbefehle zu kennen.
-- Die Sicherheitsupdates dürfen NICHT zurückgenommen oder auf verwundbare Versionen zurückgestuft werden.
-- Nur minimale, gezielte Änderungen. Keine Refactorings, keine Formatierungsänderungen, keine neuen Features.
-- Installiere Abhängigkeiten mit dem Paketmanager des Projekts und halte Lockfiles konsistent.
-- Führe Build und Tests lokal aus, bevor du fertig bist.
-- Führe KEIN git commit und KEIN git push aus – das übernimmt das aufrufende Skript.
-- Beende deine Antwort mit einer kurzen deutschen Zusammenfassung (max. 5 Zeilen) und als allerletzte Zeile genau
-  "ERGEBNIS: ERFOLG" (Build und Tests laufen) oder "ERGEBNIS: FEHLGESCHLAGEN".`;
+// ---------------------------------------------------------------- Prompt-Vorlagen (bearbeitbar)
+
+const PROMPTS_FILE = path.join(DATA_DIR, 'prompts.json');
+let promptOverrides: Partial<Record<PromptKey, string>> = readJson<Partial<Record<PromptKey, string>>>(PROMPTS_FILE, {});
+
+function promptDef(key: PromptKey): PromptDef {
+  return PROMPTS.find((d) => d.key === key)!;
+}
+
+function promptText(key: PromptKey): string {
+  const t = promptOverrides[key];
+  return typeof t === 'string' && t.trim() ? t : promptDef(key).text;
+}
+
+function tpl(key: PromptKey, vars: Record<string, string>): string {
+  const def = promptDef(key);
+  return renderPrompt(promptText(key), def.group === 'Reparatur' ? { ...vars, rules: promptText('rules') } : vars, def);
+}
+
+function promptList() {
+  return PROMPTS.map((d) => ({
+    key: d.key, group: d.group, title: d.title, description: d.description, vars: d.vars,
+    default: d.text, text: promptText(d.key), custom: !!promptOverrides[d.key]?.trim(),
+    fixedTail: d.fixedTail ? FIXED_TAIL.trim() : '',
+  }));
+}
+
+function savePrompt(key: string, text: unknown): string | null {
+  if (!PROMPTS.some((d) => d.key === key)) return 'Unbekannte Vorlage.';
+  const k = key as PromptKey;
+  if (typeof text === 'string' && text.trim() && text.trim() !== promptDef(k).text.trim()) {
+    if (text.length > 50_000) return 'Vorlage ist zu lang (max. 50 000 Zeichen).';
+    promptOverrides[k] = text.replace(/\r\n/g, '\n');
+  } else {
+    delete promptOverrides[k];
+  }
+  writeJson(PROMPTS_FILE, promptOverrides);
+  return null;
+}
 
 function buildPrompt(job: Job, logText: string, conflicts: string[] = []): string {
+  const hint = hintBlock(job.hint);
   if (job.kind === 'pr' && job.pr) {
-    const head = `Du arbeitest im Repository ${job.repo} auf dem Branch "${job.pr.branch}".
-Dieser Branch gehört zu einem automatischen Abhängigkeits-Update (PR #${job.pr.number}: "${job.pr.title}").`;
+    const base = {
+      repo: job.repo, branch: job.pr.branch, prNumber: String(job.pr.number), prTitle: job.pr.title,
+      defaultBranch: job.defaultBranch, hint,
+    };
     const mode = prMode(job.pr);
     if (mode === 'conflict') {
-      return `${head}
-Der PR hat Merge-Konflikte mit "${job.defaultBranch}". Das Skript hat "origin/${job.defaultBranch}" bereits in den Branch gemergt;
-der Merge ist noch nicht abgeschlossen. Dateien mit Konflikten:
-${conflicts.map((f) => `- ${f}`).join('\n') || '- (keine – Merge lief ohne Konflikte durch)'}
-
-Aufgabe: Löse alle Konflikte so, dass sowohl die Änderungen aus "${job.defaultBranch}" als auch das Abhängigkeits-Update erhalten bleiben.
-Bei Lockfiles: nimm die Version aus "${job.defaultBranch}" als Basis und löse das Lockfile mit dem Paketmanager neu auf
-(statt Konfliktmarker von Hand zusammenzuführen). Entferne alle Konfliktmarker. Führe KEIN git merge --abort, git reset oder git rebase aus.
-${hintBlock(job.hint)}${RULES}`;
+      return tpl('prConflict', {
+        ...base,
+        conflicts: conflicts.map((f) => `- ${f}`).join('\n') || '- (keine – Merge lief ohne Konflikte durch)',
+      });
     }
     if (mode === 'ci') {
-      return `${head}
-Die CI ist fehlgeschlagen. Fehlgeschlagene Checks: ${job.pr.failedChecks.map((c) => c.name).join(', ') || 'unbekannt'}.
-
-Auszug aus dem CI-Log:
-\`\`\`
-${logText || '(kein Log verfügbar – führe Build und Tests selbst aus, um den Fehler zu finden)'}
-\`\`\`
-
-Aufgabe: Passe den Code so an, dass Build und Tests mit der aktualisierten Abhängigkeit wieder erfolgreich laufen.
-Falls der Fehler nichts mit dem Update zu tun hat (z. B. instabiler Test, Infrastruktur), ändere nichts und erkläre das.
-${hintBlock(job.hint)}${RULES}`;
+      return tpl('prCi', {
+        ...base,
+        failedChecks: job.pr.failedChecks.map((c) => c.name).join(', ') || 'unbekannt',
+        ciLog: logText || '(kein Log verfügbar – führe Build und Tests selbst aus, um den Fehler zu finden)',
+      });
     }
-    return `${head}
-Für diesen PR gibt es kein Ergebnis einer fehlgeschlagenen CI (${job.pr.ci === 'none' ? 'das Repo hat keine CI-Checks' : `CI-Status: ${job.pr.ci}`}).
-
-Aufgabe: Prüfe lokal, ob Build und Tests mit der aktualisierten Abhängigkeit funktionieren, und repariere den Code, falls nicht.
-Wenn alles funktioniert, ändere nichts und melde ERFOLG.
-${hintBlock(job.hint)}${RULES}`;
+    return tpl('prVerify', {
+      ...base,
+      ciState: job.pr.ci === 'none' ? 'das Repo hat keine CI-Checks' : `CI-Status: ${job.pr.ci}`,
+    });
   }
   const a = job.alerts ?? [];
   const list = a.map((x) => `- ${x.ghsa} [${x.severity}] ${x.summary} | Manifest: ${x.manifest} | Scope: ${x.scope} | verwundbar: ${x.vulnerableRange || '?'} | behoben ab: ${x.patched ?? 'unbekannt'}`).join('\n');
   const patched = a.some((x) => x.patched);
-  return `Du arbeitest im Repository ${job.repo} auf einem neuen Branch auf Basis von "${job.defaultBranch}".
-Für das Paket "${a[0]?.pkg}" (${a[0]?.ecosystem}) gibt es offene Sicherheitswarnungen, für die Dependabot keinen Pull Request erstellt hat
-(häufig weil es eine indirekte/transitive Abhängigkeit ist):
-${list}
-
-${patched
-    ? `Aufgabe: Aktualisiere die Abhängigkeiten so, dass keine verwundbare Version von "${a[0]?.pkg}" mehr verwendet wird
-(z. B. direkte Abhängigkeit anheben, Elternpaket aktualisieren, Lockfile neu auflösen oder – nur wenn nötig – overrides/resolutions/constraints).
-Prüfe am Ende, dass im Lockfile nur noch gepatchte Versionen aufgelöst werden.`
-    : `Es gibt noch keine gepatchte Version von "${a[0]?.pkg}".
-Aufgabe: Beseitige die Verwundbarkeit auf anderem Weg – z. B. das Paket durch eine sichere Alternative ersetzen, eine ungenutzte
-Abhängigkeit entfernen oder das Elternpaket so ändern, dass "${a[0]?.pkg}" nicht mehr gezogen wird.`}
-${hintBlock(job.hint)}${RULES}`;
+  return tpl(patched ? 'alertFix' : 'alertNoFix', {
+    repo: job.repo, defaultBranch: job.defaultBranch, pkg: a[0]?.pkg ?? '?', ecosystem: a[0]?.ecosystem ?? '?',
+    alerts: list, hint,
+  });
 }
 
 // ── Claude-Chats der Wächter-Läufe aufräumen ───────────────────────────
@@ -1224,31 +1235,7 @@ const ASSESS_SCHEMA = {
 };
 
 function buildAssessPrompt(repo: RepoInfo, reason: string, context: string, isPr: boolean): string {
-  return `Du bist Gutachter für Abhängigkeits- und Sicherheitsupdates im Repository ${repo.fullName}.
-Der Dependency-Wächter hat einen Fall zur manuellen Prüfung markiert. Grund:
-"${reason}"
-
-${context}
-
-Untersuche das Repository (Arbeitskopie im aktuellen Verzeichnis${isPr ? ', der PR-Branch ist ausgecheckt' : ''}):
-Wie und wo wird das Paket genutzt? Gibt es Breaking Changes zwischen alter und neuer Version (Changelog, ggf. im Web nachsehen)?
-Hängt ein CI-Fehler wirklich mit dem Update zusammen? Ist die Abhängigkeit nur für Entwicklung/Build oder auch zur Laufzeit relevant?
-Du darfst KEINE Dateien ändern und nichts installieren – nur lesen und analysieren.
-
-Wähle genau eine Empfehlung:
-${isPr
-    ? `- MERGEN: Der PR kann so, wie er ist, gemergt werden (z. B. harmloses Update; CI-Fehler hat nachweislich nichts mit dem Update zu tun; keine CI, aber das Update ist unkritisch).
-- LOESEN: Ein Reparatur-Agent (Claude Code mit Schreibrechten) soll das Problem beheben – Code an die neue Version anpassen,
-  Merge-Konflikte lösen, Lockfile neu auflösen. Danach wird bei grüner CI automatisch gemergt. Schreibe in "plan" konkrete Schritte.`
-    : `- LOESEN: Ein Reparatur-Agent (Claude Code mit Schreibrechten) soll die Lücke beheben – Version anheben, Elternpaket aktualisieren,
-  overrides setzen, Paket ersetzen oder ungenutzte Abhängigkeit entfernen. Er erstellt einen PR, der bei grüner CI gemergt wird.
-  Schreibe in "plan" konkrete Schritte.
-- VERWERFEN: Die Warnung betrifft das Projekt praktisch nicht oder das Risiko ist tragbar (z. B. nur Dev-/Build-Abhängigkeit
-  ohne Angriffsfläche, verwundbare Funktion wird nachweislich nicht genutzt). Der Alert wird bei GitHub mit Begründung geschlossen.
-  Setze "verwerfen_grund" (tolerable_risk, not_used, inaccurate, no_bandwidth). Nur empfehlen, wenn du dir sicher bist.`}
-- MANUELL: Ein Mensch muss entscheiden (z. B. große Migration, unklare Sicherheitslage, Architekturentscheidung).
-
-Bewerte das Risiko der empfohlenen Aktion (niedrig/mittel/hoch). Antworte auf Deutsch, knapp und konkret.`;
+  return tpl(isPr ? 'assessPr' : 'assessAlert', { repo: repo.fullName, reason, context });
 }
 
 function isAssessQueued(key: string): 'queued' | 'running' | null {
@@ -1689,6 +1676,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (req.method === 'POST' && p === '/config') {
     applyConfig(await readBody(req));
     return send({ ok: true, config: publicConfig() });
+  }
+
+  if (req.method === 'GET' && p === '/prompts') return send({ ok: true, prompts: promptList() });
+
+  if (req.method === 'POST' && p === '/prompts') {
+    const body = await readBody(req);
+    const err = savePrompt(String(body.key ?? ''), body.text);
+    return send(err ? { ok: false, error: err } : { ok: true, prompts: promptList() });
   }
 
   if (req.method === 'POST' && p === '/test-pushover') {
